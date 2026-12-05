@@ -1,5 +1,8 @@
-"""ocode code server: read-only code tools, confined to the project folder (OCODE_PROJECT_DIR, else cwd)."""
+"""ocode code server: read and edit code, confined to the project folder (OCODE_PROJECT_DIR, else cwd).
+Edit tools support dry_run=True so the client can show a diff and ask before anything is written."""
+import difflib
 import os
+import tempfile
 import re
 from pathlib import Path
 
@@ -101,6 +104,101 @@ def grep(pattern: str, path: str = ".", glob: str | None = None, max_results: in
                 if len(hits) >= max_results:
                     return "\n".join(hits) + f"\n[stopped at {max_results} results]"
     return "\n".join(hits) or "No matches"
+
+
+MAX_DIFF_LINES = 200
+
+
+def _write_target(path: str) -> tuple[Path | None, str]:
+    p, err = _safe(path)
+    if p is None:
+        return None, err
+    if ".ocode" in p.relative_to(ROOT).parts:
+        return None, "Refused: .ocode holds ocode's own state"
+    if p.is_dir():
+        return None, f"Refused: {path} is a folder"
+    return p, ""
+
+
+def _diff(rel: str, old: str, new: str) -> str:
+    lines = list(difflib.unified_diff(old.splitlines(), new.splitlines(), f"a/{rel}", f"b/{rel}", lineterm="", n=3))
+    if len(lines) > MAX_DIFF_LINES:
+        lines = lines[:MAX_DIFF_LINES] + [f"... diff truncated ({len(lines) - MAX_DIFF_LINES} more lines)"]
+    return "\n".join(lines)
+
+
+def _save(p: Path, text: str) -> None:
+    """Atomic write: temp file in the same folder, then replace. Keeps the file mode."""
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".ocode-tmp-")
+    try:
+        with os.fdopen(fd, "w", newline="") as fh:
+            fh.write(text)
+        if p.exists():
+            os.chmod(tmp, p.stat().st_mode & 0o777)
+        os.replace(tmp, p)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def _read_text(p: Path) -> tuple[str | None, str]:
+    if p.stat().st_size > MAX_FILE or not _is_text(p):
+        return None, "Refused: file is binary or larger than 1 MB"
+    return p.read_bytes().decode("utf-8", errors="replace"), ""
+
+
+@mcp.tool()
+def edit_file(path: str, old_text: str, new_text: str, replace_all: bool = False, dry_run: bool = False) -> str:
+    """Replace exact text in an existing file. old_text must match the file exactly (copy it from read_file,
+    without the line-number prefix) and be unique unless replace_all is true. Read the file first.
+    dry_run=true only returns a diff. The user is shown the diff and must approve before the change is written."""
+    p, err = _write_target(path)
+    if p is None:
+        return err
+    if not p.is_file():
+        return f"Not found: {path} (use write_file to create a new file)"
+    text, err = _read_text(p)
+    if text is None:
+        return err
+    if not old_text:
+        return "old_text is empty; to create or replace a whole file use write_file"
+    if old_text == new_text:
+        return "old_text and new_text are identical; nothing to change"
+    n = text.count(old_text)
+    if n == 0:
+        return "old_text not found. Read the file again and copy the exact text (whitespace matters)."
+    if n > 1 and not replace_all:
+        return f"old_text matches {n} places. Add more surrounding lines to make it unique, or set replace_all=true."
+    new = text.replace(old_text, new_text) if replace_all else text.replace(old_text, new_text, 1)
+    rel = str(p.relative_to(ROOT))
+    if dry_run:
+        return "DIFF:\n" + _diff(rel, text, new)
+    _save(p, new)
+    return f"Edited {rel} ({n if replace_all else 1} replacement{'s' if replace_all and n != 1 else ''})."
+
+
+@mcp.tool()
+def write_file(path: str, content: str, dry_run: bool = False) -> str:
+    """Create a new text file, or replace an existing one completely, inside the project folder.
+    Prefer edit_file for changing part of an existing file. dry_run=true only returns a diff.
+    The user is shown the diff and must approve before anything is written."""
+    p, err = _write_target(path)
+    if p is None:
+        return err
+    if len(content.encode()) > MAX_FILE:
+        return "Refused: content larger than 1 MB"
+    old = ""
+    if p.exists():
+        old, err = _read_text(p)
+        if old is None:
+            return err
+    rel = str(p.relative_to(ROOT))
+    if dry_run:
+        head = "DIFF:\n" + ("" if p.exists() else f"(new file {rel}, {len(content.splitlines())} lines)\n")
+        return head + _diff(rel, old, content)
+    _save(p, content)
+    return f"{'Replaced' if old else 'Wrote'} {rel} ({len(content.splitlines())} lines)."
 
 
 if __name__ == "__main__":

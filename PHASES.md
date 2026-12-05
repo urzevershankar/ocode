@@ -17,8 +17,8 @@ meet its pass/fail line before the next starts.
 | A4 Podcast | Script: MCP prompt `podcast_script` (two hosts, segments, timings) saved as .md. Audio (only if chosen): OpenRouter audio-output models, cost shown before each run. | Script saved. If audio: a ~2 min mp3 in the folder, cost shown first. |
 | A5 Test + commit (done) | Free paths tested by driving the terminal; paid paths run once with approval. | All of the above, then one commit. |
 
-## Phase B (next): coding tools
-Steps: B1 read-only tools (built: servers/code_server.py read_file/list_files/grep, confined to the launch folder, auto-approved) -> B2 edit_file/write_file with diff + y/N -> B3 allowlisted run_command.
+## Phase B: coding tools
+Steps: B1 read-only tools (built) -> B2 `edit_file`/`write_file` with diff + y/N (built 2026-12-06: server `dry_run` returns a diff, client shows it and asks; always asks even with `/allow writes`; refuses outside the folder, symlinks out, `.git`, secrets, `.ocode`, binaries, >1 MB; atomic writes) -> B3 allowlisted run_command (not built).
 Use existing MCP servers plus a thin permission layer; do not hand-build editors.
 - Filesystem server limited to the launch folder: read, search, edit.
 - Every write shows a diff and asks y/N. Never outside the folder, never `.git` or secrets files.

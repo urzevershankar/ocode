@@ -10,6 +10,7 @@ from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.shortcuts import choice  # noqa: F401  (kept for reference; pickers use .keys.pick)
 from rich.console import Console
+from rich.syntax import Syntax
 
 from .ctx import build_view, est_tokens
 from .config import load_api_key, load_config
@@ -45,11 +46,15 @@ A video job already submitted keeps rendering (see /jobs)."""
 
 def system_prompt(project: Path, project_md: str | None = None, memory_text: str = "", files_text: str = "") -> str:
     base = ("You are ocode, a terminal assistant with tools for media creation (video, audio, subtitles), stories and podcasts, "
-            "web search, downloads, notes, and reading code. Use the tool that matches what the user asked for; do not start "
+            "web search, downloads, notes, and reading and editing code. Use the tool that matches what the user asked for; do not start "
             "a different task (for example, do not generate a video unless asked). "
             "Be concise. Never claim a video was generated unless a tool result says so. "
             "Paid tools ask the user for approval; if denied or refused, do not retry them. "
             "For code questions: explore with list_files/grep, read_file before answering, and never guess file contents. "
+            "To change code, read the file first, then use edit_file (exact old_text copied from the file, without line numbers) "
+            "for small changes, or write_file for new files. Make the smallest change that fixes the problem; the user sees each "
+            "diff and approves it, and if they deny one, ask what they want instead of retrying. You cannot run code or tests; "
+            "say which command the user should run to check. "
             "Videos are saved in the folder ocode was started in, as mp4, by default; do not ask about this. "
             "Only if the user asks to store videos elsewhere or in another format: ask where (folder) and which format "
             "(mp4, mov, mkv, webm), repeat their answers back, and after they confirm call set_output_settings.")
@@ -332,6 +337,14 @@ def main():
         elif t == "small":
             if budget.remaining < SMALL_CAP:
                 return f"[refused: session budget has less than ${SMALL_CAP:.2f} left; user can raise it with /budget]"
+        elif t == "edit":
+            dry = mcp.call(c["name"], {**args, "dry_run": True})
+            if not dry.startswith("DIFF:"):
+                console.print(f"[red]{dry[:300]}[/red]")
+                return dry  # refusal or a fixable mistake: the model sees why and can retry
+            console.print(Syntax(dry[5:].strip("\n"), "diff", theme="ansi_dark", word_wrap=True))
+            if not yn("  Apply this change? [y/N] "):
+                return "[denied by user; the file was not changed. Ask what they want instead of retrying the same edit]"
         elif t == "write" and not allow_writes:
             if not yn("  This tool may change files. Run? [y/N] "):
                 return "[denied by user]"

@@ -2,6 +2,7 @@
 
 AUTO_TOOLS = {"list_video_models", "get_video_job", "read_shots", "read_note", "get_output_settings",
               "list_video_jobs", "estimate_podcast_audio", "read_file", "list_files", "grep"}  # read-only code tools
+EDIT_TOOLS = {"edit_file", "write_file"}  # code changes: diff shown, always asks (even with /allow writes)
 PAID_TOOLS = {"generate_video", "podcast_audio"}
 PAID_ESTIMATORS = {"podcast_audio": "estimate_podcast_audio"}  # free server tool that prices a call
 SMALL_TOOLS = {"web_search"}  # a few cents: auto-run under SMALL_CAP, always counted in the budget
@@ -10,12 +11,14 @@ VIDEO_DEFAULTS = {"model": "heygen/heygen-video-1", "duration": 10, "resolution"
 
 
 def tier(ns_name: str, overrides: dict | None = None) -> str:
-    """'auto' runs silently, 'paid' = cost confirm + budget check, 'write' = ask."""
+    """'auto' runs silently, 'paid' = cost confirm + budget check, 'edit' = diff + ask, 'write' = ask."""
     short = ns_name.split("__", 1)[-1]
     if overrides and short in overrides:
         return overrides[short]
     if short in AUTO_TOOLS:
         return "auto"
+    if short in EDIT_TOOLS:
+        return "edit"
     if short in PAID_TOOLS:
         return "paid"
     if short in SMALL_TOOLS:

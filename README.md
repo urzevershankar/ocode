@@ -2,7 +2,7 @@
 
 A terminal MCP client built around [OpenRouter](https://openrouter.ai): one API key,
 any model, and every paid action gated by cost. Started for AI video creation; it now also does web search,
-video download, story and podcast creation, and (read-only so far) code exploration.
+video download, story and podcast creation, and code reading and editing (each edit shown as a diff and approved by you).
 
 Run `ocode` in any folder. That folder is the project: videos, notes, history and settings all live there.
 
@@ -23,7 +23,8 @@ mkdir ~/my-project && cd ~/my-project && ocode
 | Download a video (and subtitles) from a URL | ask with the URL; shows the URL and asks y/N |
 | Write a story or a podcast script | `/prompt story_outline ...`, `/prompt podcast_script ...` |
 | Turn a podcast script into an mp3 | ask; estimate first, one voice per speaker |
-| Read and search code in the folder | ask a code question (read-only tools, auto-approved) |
+| Read and search code in the folder | ask a code question (read tools, auto-approved) |
+| Fix or write code in the folder | ask for the change; each edit is shown as a diff and needs y/N (Esc = no). Nothing outside the folder, no `.git`, secrets or `.ocode`. It cannot run code or tests yet |
 | Choose where videos are saved and the format | `/output` (default: this folder, mp4) |
 | Keep context between chats | `/memory`, `/remember`, `/forget` (decisions you approve) and `/files` (what tools created); both are shown to the model in every new chat |
 

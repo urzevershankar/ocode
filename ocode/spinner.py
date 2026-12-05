@@ -18,6 +18,7 @@ TOOL_VERBS = {
     "get_video_job": ["Checking the job", "Downloading the clip"],
     "podcast_audio": ["Recording the podcast", "Warming up the voices"],
     "merge_videos": ["Stitching clips", "Running ffmpeg"],
+    "edit_file": ["Applying the edit"], "write_file": ["Writing the file"],
     "read_file": ["Reading code"], "list_files": ["Looking around the folder"], "grep": ["Searching the code"],
 }
 
