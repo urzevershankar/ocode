@@ -1,0 +1,50 @@
+"""A live 'working' line (spinner + rotating verb + seconds) shown while the model or a tool is busy."""
+import random
+import time
+
+from rich.console import Console
+from rich.text import Text
+
+VERBS = ["Brewing", "Pondering", "Simmering", "Conjuring", "Noodling", "Percolating", "Mulling it over",
+         "Untangling", "Cooking", "Spinning up ideas", "Connecting dots", "Tinkering", "Stirring", "Daydreaming"]
+
+# tool short name -> what is happening
+TOOL_VERBS = {
+    "web_search": ["Searching the web", "Reading sources", "Checking the news"],
+    "download_video": ["Downloading", "Fetching the video", "Saving to disk"],
+    "generate_video": ["Rendering video (can take minutes)", "Waiting for the video model"],
+    "get_video_job": ["Checking the job", "Downloading the clip"],
+    "podcast_audio": ["Recording the podcast", "Warming up the voices"],
+    "merge_videos": ["Stitching clips", "Running ffmpeg"],
+    "read_file": ["Reading code"], "list_files": ["Looking around the folder"], "grep": ["Searching the code"],
+}
+
+
+class _Line:
+    """Rendered on every refresh, so the seconds and the verb update by themselves."""
+
+    def __init__(self, verbs: list[str]):
+        self.verbs, self.t0 = verbs, time.time()
+        self.verb, self.change_at = random.choice(verbs), self.t0 + 3
+
+    def __rich__(self) -> Text:
+        now = time.time()
+        if now >= self.change_at and len(self.verbs) > 1:
+            self.verb = random.choice([v for v in self.verbs if v != self.verb])
+            self.change_at = now + 3
+        return Text.assemble((f"{self.verb}… ", "cyan"), (f"{int(now - self.t0)}s · Ctrl-C to cancel", "dim"))
+
+
+class Busy:
+    def __init__(self, console: Console):
+        self.console, self._status = console, None
+
+    def start(self, verbs: list[str] | None = None) -> None:
+        if self._status is None:
+            self._status = self.console.status(_Line(verbs or VERBS), spinner="dots")
+            self._status.start()
+
+    def stop(self) -> None:
+        if self._status is not None:
+            self._status.stop()
+            self._status = None

@@ -18,9 +18,11 @@ from .fallback import free_candidates, stream_with_fallback
 from .mcp_manager import MCPManager
 from .openrouter import OpenRouter
 from .sessions import SessionStore
+from .spinner import TOOL_VERBS, Busy
 from .tasks import TASKS, candidates, describe, looks_like_coding
 
 console = Console()
+busy = Busy(console)
 MAX_STEPS = 8
 HELP = """/task         say what you are doing; pick a model for it with prices + OpenRouter ranking
 /model        pick a model (arrows+Enter); /model <id> sets directly
@@ -263,9 +265,11 @@ def main():
         elif t == "write" and not allow_writes:
             if input("  This tool may change files. Run? [y/N] ").strip().lower() != "y":
                 return "[denied by user]"
+        busy.start(TOOL_VERBS.get(c["name"].split("__", 1)[-1]))
         try:
             result = mcp.call(c["name"], args)
         except KeyboardInterrupt:
+            busy.stop()
             if t == "paid":
                 budget.video += est or 0.0  # assume it will be charged
                 console.print(f"\n[red]interrupted. The job was already submitted and keeps rendering "
@@ -273,6 +277,8 @@ def main():
                 return "[interrupted by user; the video job may still be running. Do not resubmit; tell the user to run /jobs recover]"
             console.print("\n[red]interrupted[/red]")
             return "[interrupted by user]"
+        finally:
+            busy.stop()
         if t == "paid":
             m = re.search(r"cost \$([0-9.]+)", result)
             charged = float(m.group(1)) if m else (est or 0.0)
@@ -458,14 +464,18 @@ def main():
             for _ in range(MAX_STEPS):
                 reply, calls = "", []
                 def on_switch(failed, nxt, err):
+                    busy.stop()
                     console.print(f"[yellow]↻ {failed} unavailable ({getattr(err, 'status_code', type(err).__name__)}); trying free model {nxt}[/yellow]")
+                    busy.start()
 
                 cands = free_candidates(or_, model, cfg["favorite_models"], bool(tools), lambda m: price_tag(m)[0])
                 view, dropped = build_view(messages, ctx_limit, sys_tokens)
                 if dropped and dropped != notified["n"]:
                     console.print(f"[dim]context over {ctx_limit} tokens: {dropped} earlier turn(s) condensed in what is sent (full chat stays saved)[/dim]")
                     notified["n"] = dropped
+                busy.start()
                 for kind, val, used in stream_with_fallback(or_, cands, [sysmsg] + view, tools or None, on_switch):
+                    busy.stop()  # first chunk arrived: the model is answering
                     if used != model:
                         model = used
                         console.print(f"[green]model → {model} \\[FREE] (fallback; /model to change)[/green]")
@@ -476,6 +486,7 @@ def main():
                         calls = val
                     else:
                         budget.llm += val
+                busy.stop()
                 if reply:
                     console.print()
                 am = {"role": "assistant", "content": reply or None}
@@ -488,6 +499,7 @@ def main():
                 for c in calls:
                     messages.append({"role": "tool", "tool_call_id": c["id"], "content": run_tool(c)})
         except KeyboardInterrupt:
+            busy.stop()
             # cancel the turn but keep what already happened if tools ran (their results are real);
             # drop a dangling assistant tool_call message that has no results
             idx = next((i for i in range(len(messages) - 1, mark, -1) if messages[i].get("tool_calls")), None)
@@ -495,6 +507,7 @@ def main():
                 del messages[idx:]  # incomplete tool round: results missing, would be rejected by the API
             console.print("\n[red]turn cancelled[/red]")
         except Exception as e:
+            busy.stop()
             del messages[mark:]
             console.print(f"\n[red]error:[/red] {type(e).__name__}: {str(e)[:300]}")
             if price_tag(model)[0] and type(e).__name__ in ("RateLimitError", "APIStatusError", "BadRequestError"):
