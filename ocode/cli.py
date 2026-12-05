@@ -8,11 +8,12 @@ from pathlib import Path
 from prompt_toolkit import PromptSession
 from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.history import FileHistory
-from prompt_toolkit.shortcuts import choice
+from prompt_toolkit.shortcuts import choice  # noqa: F401  (kept for reference; pickers use .keys.pick)
 from rich.console import Console
 
 from .ctx import build_view, est_tokens
 from .config import load_api_key, load_config
+from .keys import GoBack, ask, esc_clears_line, pick as pick_one, yn
 from .gate import PAID_ESTIMATORS, SMALL_CAP, Budget, estimate_video_cost, tier
 from .fallback import free_candidates, is_content_block, other_provider_models, stream_with_fallback
 from .mcp_manager import MCPManager
@@ -38,7 +39,8 @@ HELP = """/task         say what you are doing; pick a model for it with prices 
 /resources    list server resources  /prompts   list server prompts
 /prompt <name> [k=v ...]   run a server prompt    /context   prompt size vs limit
 /clear        start a fresh chat     /help         /exit  (also /quit, /q, exit, Ctrl-D)
-Ctrl-C during a turn cancels it; a video job already submitted keeps rendering (see /jobs)."""
+Esc (or Ctrl-C) cancels a running turn; in pickers Esc goes back one step; at the prompt Esc clears the line.
+A video job already submitted keeps rendering (see /jobs)."""
 
 
 def system_prompt(project: Path, project_md: str | None = None, memory_text: str = "", files_text: str = "") -> str:
@@ -104,7 +106,7 @@ def main():
     if args_cli.resume:
         if not resume(None if args_cli.resume == "latest" else args_cli.resume):
             console.print("[yellow]no saved session found; starting fresh[/yellow]")
-    session = PromptSession(history=FileHistory(str(project / ".ocode" / "history")))
+    session = PromptSession(history=FileHistory(str(project / ".ocode" / "history")), key_bindings=esc_clears_line())
     session.bottom_toolbar = lambda: toolbar()
 
     mcp = MCPManager()
@@ -179,9 +181,9 @@ def main():
         favs = [m for m in cfg["favorite_models"] if m in ids]
         values = [(m, f"{'● ' if m == model else '  '}{m}   [{price_tag(m)[1]}]") for m in favs]
         try:
-            return choice("Select model (arrows + Enter, Ctrl-C cancels). More: /models <text>, then /model <id>",
-                          options=values, default=model if model in favs else None, bottom_toolbar=toolbar)
-        except KeyboardInterrupt:
+            return pick_one("Select model (arrows + Enter, Esc cancels). More: /models <text>, then /model <id>",
+                            options=values, default=model if model in favs else None, bottom_toolbar=toolbar)
+        except (KeyboardInterrupt, GoBack):
             return None
 
     def output_wizard():
@@ -191,25 +193,38 @@ def main():
             console.print("[red]the video server has no output settings tools[/red]")
             return
         console.print(f"[dim]{mcp.call(gs, {})}[/dim]")
+        step, out_dir, fmt = 0, ".", "mp4"
         try:
-            where = choice("Where should videos be saved?", options=[
-                ("here", f"This folder: {project}  (default)"),
-                ("sub", "A subfolder of this folder (e.g. videos/)"),
-                ("other", "Another folder (full path)")])
-            out_dir = "."
-            if where == "sub":
-                out_dir = input("  subfolder name [videos]: ").strip() or "videos"
-            elif where == "other":
-                out_dir = input("  full folder path: ").strip()
-                if not out_dir:
-                    console.print("cancelled")
-                    return
-            fmt = choice("Which video format?", options=[
-                ("mp4", "mp4  (default, plays everywhere)"), ("mov", "mov  (Apple/editing apps)"),
-                ("mkv", "mkv  (flexible container)"), ("webm", "webm (web; re-encoded, slower)")])
-            if input(f"  Save videos to {out_dir} as .{fmt}? [Y/n] ").strip().lower() in ("n", "no"):
-                console.print("cancelled, nothing changed")
-                return
+            while step < 3:
+                try:
+                    if step == 0:
+                        where = pick_one("Where should videos be saved? (Esc cancels)", options=[
+                            ("here", f"This folder: {project}  (default)"),
+                            ("sub", "A subfolder of this folder (e.g. videos/)"),
+                            ("other", "Another folder (full path)")])
+                        out_dir = "."
+                        if where == "sub":
+                            out_dir = ask("  subfolder name [videos] (Esc = back): ").strip() or "videos"
+                        elif where == "other":
+                            out_dir = ask("  full folder path (Esc = back): ").strip()
+                            if not out_dir:
+                                raise GoBack()
+                        step = 1
+                    elif step == 1:
+                        fmt = pick_one("Which video format? (Esc = back)", options=[
+                            ("mp4", "mp4  (default, plays everywhere)"), ("mov", "mov  (Apple/editing apps)"),
+                            ("mkv", "mkv  (flexible container)"), ("webm", "webm (web; re-encoded, slower)")])
+                        step = 2
+                    else:
+                        if ask(f"  Save videos to {out_dir} as .{fmt}? [Y/n] (Esc = back) ").strip().lower() in ("n", "no"):
+                            console.print("cancelled, nothing changed")
+                            return
+                        step = 3
+                except GoBack:
+                    if step == 0:
+                        console.print("cancelled, nothing changed")
+                        return
+                    step -= 1
         except (KeyboardInterrupt, EOFError):
             console.print("\ncancelled, nothing changed")
             return
@@ -221,22 +236,40 @@ def main():
         nonlocal model
         free, label = price_tag(model)
         keep = f"Keep {model} [{label}]" + ("  (default)" if first else "")
+        step = 1 if preset else 0
+        t, pr, pick = preset, "cheapest", "keep"
         try:
-            t = preset or choice("What are you about to do?" + (" (Enter = keep current model)" if first else ""),
-                                 options=[("keep", keep)] + [(k, v[0]) for k, v in TASKS.items()], default="keep")
-            if t == "keep":
-                return None
-            pr = "cheapest" if t == "chat" else choice(
-                "What matters most?", options=[("cheapest", "Lowest cost first"),
-                                               ("best", "OpenRouter's top-ranked first (prices shown)")])
-            rows = candidates(or_, t, pr, cfg["favorite_models"])
-            if not rows:
-                console.print("[yellow]no tool-capable models found for that task; keeping current[/yellow]")
-                return t
-            tin, tout = TASKS[t][2]
-            pick = choice(f"{TASKS[t][0]}: est. cost is for ~{tin // 1000}k tokens in / {tout // 1000}k out. Pick a model",
-                          options=[("keep", f"Keep {model} [{label}]")] + [(r["id"], describe(r, t)) for r in rows],
-                          default="keep")
+            while True:
+                try:
+                    if step == 0:
+                        t = pick_one("What are you about to do?" + (" (Enter = keep current model, Esc = skip)" if first else " (Esc cancels)"),
+                                     options=[("keep", keep)] + [(k, v[0]) for k, v in TASKS.items()], default="keep")
+                        if t == "keep":
+                            return None
+                        pr = "cheapest"
+                        step = 2 if t == "chat" else 1
+                    elif step == 1:
+                        pr = pick_one("What matters most? (Esc = back)", options=[
+                            ("cheapest", "Lowest cost first"), ("best", "OpenRouter's top-ranked first (prices shown)")])
+                        step = 2
+                    else:
+                        rows = candidates(or_, t, pr, cfg["favorite_models"])
+                        if not rows:
+                            console.print("[yellow]no tool-capable models found for that task; keeping current[/yellow]")
+                            return t
+                        tin, tout = TASKS[t][2]
+                        pick = pick_one(f"{TASKS[t][0]}: est. cost is for ~{tin // 1000}k tokens in / {tout // 1000}k out. Pick a model (Esc = back)",
+                                        options=[("keep", f"Keep {model} [{label}]")] + [(r["id"], describe(r, t)) for r in rows],
+                                        default="keep")
+                        break
+                except GoBack:
+                    if step == 2:
+                        step = 0 if t == "chat" else 1     # chat skipped the priority question
+                    elif step == 1 and not preset:
+                        step = 0
+                    else:
+                        console.print("\nkept current model")
+                        return None
         except (KeyboardInterrupt, EOFError):
             console.print("\nkept current model")
             return None
@@ -268,7 +301,7 @@ def main():
                 console.print(f"[dim]not saved: {why}[/dim]")
                 return f"[not saved: {why}]"
             console.print("[yellow]→ remember[/yellow]")
-            if input(f'  Save to project memory: "{fact}"  [y/N] ').strip().lower() != "y":
+            if not yn(f'  Save to project memory: "{fact}"  [y/N] '):
                 return "[denied by user; do not propose this again]"
             memory.add(fact)
             return "Saved to project memory."
@@ -294,13 +327,13 @@ def main():
             if budget.remaining <= 0:
                 return "[refused: session budget exhausted]"
             cost_txt = (f"est ${est:.4f}" if est < 0.01 else f"est ${est:.2f}") if est is not None else "cost UNKNOWN"
-            if input(f"  PAID: {desc}, {cost_txt}, budget left ${budget.remaining:.2f}. Run? [y/N] ").strip().lower() != "y":
+            if not yn(f"  PAID: {desc}, {cost_txt}, budget left ${budget.remaining:.2f}. Run? [y/N] "):
                 return "[denied by user]"
         elif t == "small":
             if budget.remaining < SMALL_CAP:
                 return f"[refused: session budget has less than ${SMALL_CAP:.2f} left; user can raise it with /budget]"
         elif t == "write" and not allow_writes:
-            if input("  This tool may change files. Run? [y/N] ").strip().lower() != "y":
+            if not yn("  This tool may change files. Run? [y/N] "):
                 return "[denied by user]"
         busy.start(TOOL_VERBS.get(c["name"].split("__", 1)[-1]))
         try:

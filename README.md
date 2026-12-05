@@ -27,6 +27,9 @@ mkdir ~/my-project && cd ~/my-project && ocode
 | Choose where videos are saved and the format | `/output` (default: this folder, mp4) |
 | Keep context between chats | `/memory`, `/remember`, `/forget` (decisions you approve) and `/files` (what tools created); both are shown to the model in every new chat |
 
+Keys: **Esc** goes back one step in pickers and wizards, clears the line you are typing, answers "no" at y/N prompts, and cancels a
+running turn (Ctrl-C does the same).
+
 Slash commands: `/help` lists them all (`/model /models /task /budget /cost /allow writes /mcp /output /jobs
 /memory /remember /forget /files /resources /prompts /prompt /context /sessions /resume /clear /exit`).
 

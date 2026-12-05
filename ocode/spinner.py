@@ -5,6 +5,8 @@ import time
 from rich.console import Console
 from rich.text import Text
 
+from .keys import EscWatcher
+
 VERBS = ["Brewing", "Pondering", "Simmering", "Conjuring", "Noodling", "Percolating", "Mulling it over",
          "Untangling", "Cooking", "Spinning up ideas", "Connecting dots", "Tinkering", "Stirring", "Daydreaming"]
 
@@ -32,19 +34,21 @@ class _Line:
         if now >= self.change_at and len(self.verbs) > 1:
             self.verb = random.choice([v for v in self.verbs if v != self.verb])
             self.change_at = now + 3
-        return Text.assemble((f"{self.verb}… ", "cyan"), (f"{int(now - self.t0)}s · Ctrl-C to cancel", "dim"))
+        return Text.assemble((f"{self.verb}… ", "cyan"), (f"{int(now - self.t0)}s · Esc to cancel", "dim"))
 
 
 class Busy:
     def __init__(self, console: Console):
-        self.console, self._status = console, None
+        self.console, self._status, self._esc = console, None, EscWatcher()
 
     def start(self, verbs: list[str] | None = None) -> None:
         if self._status is None:
             self._status = self.console.status(_Line(verbs or VERBS), spinner="dots")
             self._status.start()
+            self._esc.start()
 
     def stop(self) -> None:
         if self._status is not None:
+            self._esc.stop()
             self._status.stop()
             self._status = None
