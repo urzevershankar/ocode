@@ -25,9 +25,10 @@ mkdir ~/my-project && cd ~/my-project && ocode
 | Turn a podcast script into an mp3 | ask; estimate first, one voice per speaker |
 | Read and search code in the folder | ask a code question (read-only tools, auto-approved) |
 | Choose where videos are saved and the format | `/output` (default: this folder, mp4) |
+| Keep context between chats | `/memory`, `/remember`, `/forget` (decisions you approve) and `/files` (what tools created); both are shown to the model in every new chat |
 
 Slash commands: `/help` lists them all (`/model /models /task /budget /cost /allow writes /mcp /output /jobs
-/resources /prompts /prompt /context /sessions /resume /clear /exit`).
+/memory /remember /forget /files /resources /prompts /prompt /context /sessions /resume /clear /exit`).
 
 ## Quick start
 

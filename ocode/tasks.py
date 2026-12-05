@@ -13,9 +13,9 @@ TASKS = {
 import re
 
 _CODING = re.compile(
-    r"\b(code|coding|bug|bugs|debug|refactor|implement|function|class|method|unit tests?|tests?|lint|compile|"
-    r"traceback|stack ?trace|exception|repo|repository|commit|pull request|pr|endpoint|api|script|regex|sql|"
-    r"python|javascript|typescript|java|golang|rust|html|css)\b|\.(py|js|ts|tsx|jsx|java|go|rs|c|cpp|h|sh|sql|html|css)\b",
+    r"\b(code|coding|bug|bugs|debug|refactor|implement|unit tests?|pytest|test suite|failing tests?|lint|compile|"
+    r"traceback|stack ?trace|exception|repo|repository|commit|pull request|endpoint|regex|sql|"
+    r"python|javascript|typescript|java|golang|rust|html|css)\b|\.(py|js|ts|tsx|jsx|java|go|rs|cpp|sh|sql|html|css)\b",
     re.I)
 
 

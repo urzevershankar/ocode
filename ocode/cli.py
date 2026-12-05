@@ -16,6 +16,7 @@ from .config import load_api_key, load_config
 from .gate import PAID_ESTIMATORS, SMALL_CAP, Budget, estimate_video_cost, tier
 from .fallback import free_candidates, stream_with_fallback
 from .mcp_manager import MCPManager
+from .memory import Ledger, Memory
 from .openrouter import OpenRouter
 from .sessions import SessionStore
 from .spinner import TOOL_VERBS, Busy
@@ -32,14 +33,18 @@ HELP = """/task         say what you are doing; pick a model for it with prices 
 /sessions     list saved chats       /resume [id]  continue a saved chat (latest if no id)
 /jobs [all|recover]   video jobs from the journal; recover = finish pending ones (free)
 /output       choose where videos are saved + format (questions); default = this folder, mp4
+/memory       show project memory (decisions saved across chats); /remember <text>  /forget <n>
+/files        files tools created in this folder (the model sees them in every chat)
 /resources    list server resources  /prompts   list server prompts
 /prompt <name> [k=v ...]   run a server prompt    /context   prompt size vs limit
 /clear        start a fresh chat     /help         /exit  (also /quit, /q, exit, Ctrl-D)
 Ctrl-C during a turn cancels it; a video job already submitted keeps rendering (see /jobs)."""
 
 
-def system_prompt(project: Path, project_md: str | None = None) -> str:
-    base = ("You are ocode, a terminal assistant that helps create AI videos using the available tools. "
+def system_prompt(project: Path, project_md: str | None = None, memory_text: str = "", files_text: str = "") -> str:
+    base = ("You are ocode, a terminal assistant with tools for media creation (video, audio, subtitles), stories and podcasts, "
+            "web search, downloads, notes, and reading code. Use the tool that matches what the user asked for; do not start "
+            "a different task (for example, do not generate a video unless asked). "
             "Be concise. Never claim a video was generated unless a tool result says so. "
             "Paid tools ask the user for approval; if denied or refused, do not retry them. "
             "For code questions: explore with list_files/grep, read_file before answering, and never guess file contents. "
@@ -51,6 +56,13 @@ def system_prompt(project: Path, project_md: str | None = None) -> str:
         project_md = pm.read_text() if pm.exists() else ""
     if project_md:
         base += "\n\nProject context:\n" + project_md[:12000]
+    base += ("\n\nProject memory: facts and decisions the user approved in earlier chats. Treat them as true. "
+             "When the user states a durable decision or fact (chosen voices or models, names, style rules, story facts), "
+             "call ocode__remember with ONE short line; the user approves each save. Do not save secrets, one-off requests "
+             "or things already below, and save at most two facts per reply.\n" + (memory_text or "(empty)"))
+    if files_text:
+        base += ("\n\nFiles that tools created in this folder (newest first). Use these paths when the user refers to "
+                 "earlier work; do not regenerate what already exists:\n" + files_text)
     return base
 
 
@@ -105,8 +117,22 @@ def main():
             "description": "Read an MCP server resource by URI. Available: " + "; ".join(
                 f"{u} ({n})" for _, u, n, _ in mcp.resources),
             "parameters": {"type": "object", "properties": {"uri": {"type": "string"}}, "required": ["uri"]}}})
+    tools.append({"type": "function", "function": {
+        "name": "ocode__remember",
+        "description": "Propose saving one durable fact or decision to this project's memory so future chats know it. "
+                       "The user must approve. One short line, no secrets.",
+        "parameters": {"type": "object", "properties": {"fact": {"type": "string"}}, "required": ["fact"]}}})
     ctx_uri = next((u for _, u, _, _ in mcp.resources if u.endswith("://context")), None)
-    sysmsg = {"role": "system", "content": system_prompt(project, mcp.read_resource(ctx_uri) if ctx_uri else None)}
+    memory, ledger = Memory(project), Ledger(project)
+    project_md = mcp.read_resource(ctx_uri) if ctx_uri else None
+    sysmsg = {"role": "system", "content": system_prompt(project, project_md, memory.prompt_text(), ledger.prompt_text())}
+
+    def refresh_sys():
+        """Rebuilt before every model call so new memory and new files show up immediately."""
+        nonlocal sys_tokens
+        sysmsg["content"] = system_prompt(project, project_md, memory.prompt_text(), ledger.prompt_text())
+        sys_tokens = est_tokens([sysmsg]) + len(json.dumps(tools)) // 4
+
     ctx_limit = int(cfg.get("context_tokens", 24000))
     sys_tokens = est_tokens([sysmsg]) + len(json.dumps(tools)) // 4
     video_models = or_.video_models()
@@ -235,6 +261,17 @@ def main():
         if c["name"] == "ocode__read_resource":
             console.print(f"[yellow]→ read_resource[/yellow] {args.get('uri')}")
             return mcp.read_resource(str(args.get("uri", "")))[:20000]
+        if c["name"] == "ocode__remember":
+            fact = str(args.get("fact", "")).strip()
+            why = memory.check(fact)
+            if why:
+                console.print(f"[dim]not saved: {why}[/dim]")
+                return f"[not saved: {why}]"
+            console.print("[yellow]→ remember[/yellow]")
+            if input(f'  Save to project memory: "{fact}"  [y/N] ').strip().lower() != "y":
+                return "[denied by user; do not propose this again]"
+            memory.add(fact)
+            return "Saved to project memory."
         if c["name"] not in mcp.tools:
             return "[error] unknown tool"
         console.print(f"[yellow]→ {c['name']}[/yellow] {json.dumps(args)[:300]}")
@@ -291,6 +328,8 @@ def main():
             budget.llm += charged
             refresh_key()
             console.print(f"[magenta]search cost ${charged:.4f}[/magenta]")
+        if t in ("write", "paid") or c["name"].endswith("__get_video_job"):
+            ledger.record(c["name"], result)  # remember files this call produced
         console.print(f"[dim]{result[:400]}[/dim]")
         return result
 
@@ -371,6 +410,28 @@ def main():
                             break
                 else:
                     console.print(mcp.call(jt, {"pending_only": arg != "all"}), markup=False, highlight=False)
+            elif cmd == "/memory":
+                facts = memory.facts()
+                for i, f in enumerate(facts, 1):
+                    console.print(f"{i}. {f}", markup=False, highlight=False)
+                console.print(f"[dim]{len(facts)} fact(s) in {memory.path}. /remember <text> adds one, /forget <n> removes one.[/dim]" if facts
+                              else f"[dim]memory is empty ({memory.path}). /remember <text> adds a fact; the model may also propose one.[/dim]")
+            elif cmd == "/remember":
+                why = memory.check(arg)
+                if why:
+                    console.print(f"[red]not saved: {why}[/red]")
+                else:
+                    memory.add(arg)
+                    console.print("saved")
+            elif cmd == "/forget":
+                gone = memory.remove(int(arg)) if arg.isdigit() else None
+                console.print(f"forgot: {gone}" if gone else "[red]usage: /forget <number from /memory>[/red]", markup=False if gone else True)
+            elif cmd == "/files":
+                rows = ledger.recent(30)
+                for d in rows:
+                    console.print(f"{d['ts']}  {d['tool']:<16} {d['path']}", markup=False, highlight=False)
+                if not rows:
+                    console.print("[dim]no files recorded yet in this folder[/dim]")
             elif cmd == "/task":
                 task_wizard()
             elif cmd == "/output":
@@ -469,6 +530,7 @@ def main():
                     busy.start()
 
                 cands = free_candidates(or_, model, cfg["favorite_models"], bool(tools), lambda m: price_tag(m)[0])
+                refresh_sys()
                 view, dropped = build_view(messages, ctx_limit, sys_tokens)
                 if dropped and dropped != notified["n"]:
                     console.print(f"[dim]context over {ctx_limit} tokens: {dropped} earlier turn(s) condensed in what is sent (full chat stays saved)[/dim]")

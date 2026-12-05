@@ -106,9 +106,23 @@ stay inside the launch folder, so `../`, absolute paths and symlinks that escape
 names containing "secret", `.pem`, `.key`) and `.git` are refused. Binary files and files over 1 MB are skipped.
 Editing and a command runner are planned, each with a diff or an allowlist and an approval step.
 
+## Context across chats
+
+A new chat starts empty unless you use `--resume`, so two small stores carry what matters between chats. Both live in
+`<launch folder>/.ocode/`, are git-ignored, and are rebuilt into the system prompt before every model call.
+- **File ledger** (`artifacts.jsonl`, automatic, no LLM). After a write or paid tool runs, any existing file named in its
+  result (videos, audio, subtitles, notes) is recorded. The 15 newest that still exist are listed in the prompt, so the
+  model can answer "what have we made?" and reuse paths instead of regenerating. `/files` shows it.
+- **Project memory** (`memory.md`, approved by you). One-line facts and decisions. The model proposes a save with the
+  built-in `ocode__remember` tool, and ocode shows the exact line and asks y/N every time, even with `/allow writes`.
+  `/remember <text>` saves without a prompt; `/memory` and `/forget <n>` manage it. Limits: 300 characters per fact,
+  2,000 in total, no duplicates, and anything that looks like a key or password is refused because memory is sent to the
+  model on every turn. Saved text is only ever what you approved, which also limits prompt injection from web pages.
+Not done: a model-written rolling summary to replace the mechanical digest in long chats.
+
 ## Files the client writes (all under `<launch folder>/.ocode/`, git-ignored)
 
-`config.json` (optional), `output.json`, `mcp.json` (optional per-folder servers), `mcp.log` (server stderr),
+`config.json` (optional), `memory.md`, `artifacts.jsonl`, `output.json`, `mcp.json` (optional per-folder servers), `mcp.log` (server stderr),
 `history` (prompt history), `sessions/*.jsonl`, `video_jobs.jsonl`.
 User-level: `~/.ocode/mcp.json`.
 
