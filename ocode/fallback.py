@@ -41,3 +41,19 @@ def stream_with_fallback(or_, candidates: list[str], messages: list[dict], tools
             on_switch(m, candidates[i + 1], e)
     if last:
         raise last
+
+
+_BLOCK_MARKERS = ("inappropriate content", "data_inspection_failed", "content_filter", "content policy",
+                  "content management policy", "responsibleaipolicyviolation", "prohibited_content", "blocked by safety")
+
+
+def is_content_block(e: Exception) -> bool:
+    """True when the provider's safety filter stopped the reply (as opposed to a rate limit or outage)."""
+    text = f"{type(e).__name__} {e}".lower()
+    return any(m in text for m in _BLOCK_MARKERS)
+
+
+def other_provider_models(model: str, favorites: list[str], known_ids: set[str], limit: int = 3) -> list[str]:
+    """Favorites from a different provider than `model` (providers apply different filters)."""
+    provider = model.split("/", 1)[0]
+    return [m for m in favorites if m in known_ids and m.split("/", 1)[0] != provider][:limit]

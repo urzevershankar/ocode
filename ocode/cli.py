@@ -14,7 +14,7 @@ from rich.console import Console
 from .ctx import build_view, est_tokens
 from .config import load_api_key, load_config
 from .gate import PAID_ESTIMATORS, SMALL_CAP, Budget, estimate_video_cost, tier
-from .fallback import free_candidates, stream_with_fallback
+from .fallback import free_candidates, is_content_block, other_provider_models, stream_with_fallback
 from .mcp_manager import MCPManager
 from .memory import Ledger, Memory
 from .openrouter import OpenRouter
@@ -571,6 +571,16 @@ def main():
         except Exception as e:
             busy.stop()
             del messages[mark:]
+            if is_content_block(e):
+                console.print(f"\n[yellow]{model}'s provider blocked this reply with its content filter.[/yellow] "
+                              "The filter checks what the model writes, not your question, and it cut the answer off.")
+                alts = other_provider_models(model, cfg["favorite_models"], or_.model_ids())
+                for m in alts:
+                    console.print(f"  try:  /model {m}   [dim]\\[{price_tag(m)[1]}][/dim]")
+                console.print("  Or ask for a story-level summary without explicit detail. Press \u2191 to re-send your question.")
+                store.persist(messages, model, budget.llm, budget.video)
+                refresh_key()
+                continue
             console.print(f"\n[red]error:[/red] {type(e).__name__}: {str(e)[:300]}")
             if price_tag(model)[0] and type(e).__name__ in ("RateLimitError", "APIStatusError", "BadRequestError"):
                 console.print("[yellow]All free models in your list failed. Wait a bit, or /model to pick a paid one such as Haiku (nothing paid is ever selected for you).[/yellow]")

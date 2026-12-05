@@ -131,4 +131,5 @@ Per-project output settings (folder and format) are stored in `<project>/.ocode/
 | `ffmpeg not found` | `brew install ffmpeg` |
 | Status bar blank in a scripted terminal | the terminal must answer the cursor-position query (a real terminal does) |
 | "All free models failed" | free models rate-limit; wait or pick a paid one with `/model` (never chosen for you) |
+| "provider blocked this reply with its content filter" (raw text: `Output data may contain inappropriate content`) | The model provider's own output filter stopped the answer. Switch to a model from another provider (`/model <id>`, ocode suggests some), or ask for a summary without explicit detail |
 | Search answers look stale with no sources | the tool warns when no sources come back; do not trust that answer |
