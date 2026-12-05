@@ -1,0 +1,134 @@
+# How to run ocode locally
+
+Tested on macOS with zsh only. Linux and Windows are untested.
+
+## 1. Prerequisites
+
+| Need | Why | Check |
+|---|---|---|
+| Python 3.11+ | the client and servers | `python3 --version` |
+| An OpenRouter API key | all models, search, video, audio | https://openrouter.ai/keys |
+| `ffmpeg` | merge clips, convert formats, join audio | `ffmpeg -version` (`brew install ffmpeg`) |
+| `yt-dlp` (optional) | `download_video` | `yt-dlp --version` (`brew install yt-dlp`; keep it updated, old versions get 403 from YouTube) |
+
+Add credit to the OpenRouter key before paid features (video, audio, search). Chat on free models costs nothing.
+
+## 2. Install the client
+
+```bash
+cd /path/to/this/repo
+python3.11 -m venv .venv
+.venv/bin/pip install -e .
+```
+
+This installs the `ocode` command at `.venv/bin/ocode`.
+
+## 3. Give it your key
+
+Easiest: set it in the environment (the client and both servers read it).
+
+```bash
+export OPENROUTER_API_KEY="sk-or-..."      # add to ~/.zshrc to keep it
+```
+
+Or keep it in a file outside the repo, one line `OPENROUTER_API_KEY=sk-or-...`. The default location is
+`~/.ocode/secrets`; to use another file, set `"secrets_file"` in `~/.ocode/config.json` (or a folder's
+`.ocode/config.json`). Never commit the key; `.ocode/` and files named `secrets` are git-ignored.
+
+## 4. The two servers
+
+Both servers live in `servers/` and run from the same virtual environment you created in step 2 (their only
+dependencies, `mcp` and `httpx`, are already client dependencies). Nothing more to install.
+
+## 5. Register the servers
+
+Create `~/.ocode/mcp.json` (available in every folder; `examples/mcp.example.json` is a template). A folder's own
+`.ocode/mcp.json` can add or override servers.
+
+```json
+{
+  "mcpServers": {
+    "openrouter-video": {
+      "command": "/ABSOLUTE/PATH/TO/ocode-repo/.venv/bin/python",
+      "args": ["/ABSOLUTE/PATH/TO/ocode-repo/servers/media_server.py"]
+    },
+    "code": {
+      "command": "/ABSOLUTE/PATH/TO/ocode-repo/.venv/bin/python",
+      "args": ["/ABSOLUTE/PATH/TO/ocode-repo/servers/code_server.py"]
+    }
+  }
+}
+```
+
+Use absolute paths. ocode passes `OCODE_PROJECT_DIR` (the folder you launched from) to every server, which is how
+videos and notes land in the right place.
+
+## 6. Make `ocode` available everywhere
+
+Add to `~/.zshrc`, then open a new terminal:
+
+```bash
+alias ocode="/ABSOLUTE/PATH/TO/ocode-repo/.venv/bin/ocode"
+```
+
+(Not `.bashrc`, unless your shell is bash.)
+
+## 7. First run
+
+```bash
+mkdir -p ~/ocode-test && cd ~/ocode-test && ocode
+```
+
+You should see the model, `MCP tools: 19` or so (the video server plus the code server plus the resource reader),
+and a status bar with your key balance. If `MCP tools: 0` or a server shows `failed`, see Troubleshooting.
+
+### Free checks (no money spent)
+```
+/mcp          lists tools and their permission tier
+/resources    project resources from the video server
+/prompts      story_outline, story_chapter, podcast_script, episode_plan
+/output       answer the questions to set save folder and format
+/jobs         "No pending jobs."
+/context      prompt size vs the token limit
+/task         pick a model; Enter keeps the current one
+```
+
+### Cheap checks (fractions of a cent)
+- Ask "which function in this folder decides X?" after putting some code there: uses the read-only code tools.
+- Ask it to search the web for something current: about $0.007, shown as `search cost`.
+- Run a story or podcast prompt, for example `/prompt podcast_script topic=why the sky is blue minutes=2`, then
+  ask it to save the approved script and turn it into audio (an estimate is shown first; Kokoro is about $0.0008 per minute).
+
+### Paid check (about $0.20)
+Ask for one 10 second video. ocode shows `PAID: ... est $0.20 ... Run? [y/N]`. Approve once and confirm the mp4
+appears in the folder you launched from.
+
+### Crash-recovery check
+Start a paid video, press Ctrl-C while it renders, quit, start `ocode` again: it should warn about the unfinished
+job, and `/jobs recover` should download it.
+
+## Config reference (`~/.ocode/config.json` or `<project>/.ocode/config.json`, all optional; the project file wins)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `default_model` | `qwen/qwen3.7-flash` | model used until you change it |
+| `budget_usd` | `5.0` | session spending cap (change live with `/budget N`) |
+| `context_tokens` | `24000` | prompt size above which old turns are condensed |
+| `favorite_models` | a short cheap/free list | shown in the `/model` picker |
+| `secrets_file` | `~/.ocode/secrets` | file holding `OPENROUTER_API_KEY=` |
+| `tool_tiers` | `{}` | override a tool's tier, e.g. `{"web_search": "write"}` |
+
+Per-project output settings (folder and format) are stored in `<project>/.ocode/output.json`; use `/output`.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `Secrets file not found` | set `OPENROUTER_API_KEY` or create the secrets file (step 3) |
+| `MCP tools: 0` | `~/.ocode/mcp.json` missing or wrong paths; read `<folder>/.ocode/mcp.log` |
+| A server shows `failed` | run its command by hand to see the error; usually a missing `pip install` in that venv |
+| `HTTP Error 403` on a YouTube download | `brew upgrade yt-dlp` |
+| `ffmpeg not found` | `brew install ffmpeg` |
+| Status bar blank in a scripted terminal | the terminal must answer the cursor-position query (a real terminal does) |
+| "All free models failed" | free models rate-limit; wait or pick a paid one with `/model` (never chosen for you) |
+| Search answers look stale with no sources | the tool warns when no sources come back; do not trust that answer |

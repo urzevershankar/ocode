@@ -1,0 +1,135 @@
+# ocode design
+
+Status: video creation, web search, video download, story and podcast creation are built (Phase A). Code tools are
+read-only (Phase B1). See [PHASES.md](PHASES.md) for what is next and [README.md](README.md) for the overview.
+
+## Goal
+A terminal agent where one OpenRouter key buys any model, every paid action is visible and approved before it
+happens, and the folder you launch from is the project.
+
+## Architecture
+
+```
+cd ~/any-folder && ocode
+        │
+ Terminal UI (prompt_toolkit + rich): streaming text, slash commands, status bar, arrow-key pickers
+        │
+ Agent loop (cli.py): user message ─► model ─► tool calls ─► results ─► model ... (max 8 steps per message)
+        │                       │
+ Context trimming (ctx.py)   Permission gate + budget (gate.py)
+        │                       │
+ OpenRouter (openrouter.py)   MCP manager (mcp_manager.py): stdio servers on one background event loop
+   chat, catalog, key info        │
+                                  ├─► openrouter-video  video, search, download, podcast, notes   (servers/media_server.py)
+                                  └─► code              read_file, list_files, grep              (servers/code_server.py)
+```
+
+Every server is started with `OCODE_PROJECT_DIR=<launch folder>`, so servers write into the right place without
+knowing about the client.
+
+## Modules (`ocode/`)
+
+| File | Responsibility |
+|---|---|
+| `cli.py` | UI, slash commands, agent loop, tool dispatch, wizards (`/task`, `/output`), Ctrl-C handling |
+| `mcp_manager.py` | start servers, list tools/resources/prompts, call tools; sync facade over async MCP sessions |
+| `gate.py` | permission tiers, video cost estimate, session budget |
+| `openrouter.py` | model catalog and category lists, key balance, streaming chat with cost |
+| `tasks.py` | task types, candidate models with price and estimate, "looks like coding" check |
+| `ctx.py` | trim the prompt sent to the model to a token budget |
+| `sessions.py` | save and resume chats as JSONL |
+| `fallback.py` | free-to-free model fallback on rate limits |
+| `config.py` | defaults, config file, key loading |
+
+## Permission gate (the core safety idea)
+
+Cost and risk decide whether a tool runs silently. Unknown tools are never auto-run.
+
+| Tier | Examples | Behaviour |
+|---|---|---|
+| `auto` | list_video_models, get_video_job, list_video_jobs, estimate_podcast_audio, read_note, read_shots, read_file, list_files, grep, get_output_settings | runs without asking |
+| `small` | web_search | runs if the session still has at least $0.02; actual cost parsed from the result and added to the budget |
+| `paid` | generate_video, podcast_audio | shows an estimate (for audio, from a free `estimate_` tool on the server), refuses if it exceeds the remaining budget, asks y/N |
+| `write` | everything else (save_note, merge_videos, download_video, set_output_settings) | asks y/N, or auto-approve with `/allow writes` |
+
+`tool_tiers` in config overrides any tool's tier. The session budget defaults to $5. The status bar shows the
+tightest of the key limit and any workspace budgets from OpenRouter, because video charges post late and the
+client adds this session's spend on top of what OpenRouter has posted.
+
+## Model handling
+
+- Default model is cheap (Qwen flash). Free models are available but rate-limit often.
+- If the selected model is free and fails with a retryable error, ocode tries other free favorites that support tools.
+  It never falls back to a paid model.
+- `/task` asks what you are doing, then lists models from OpenRouter's category lists (`/models?category=programming`
+  and similar) in OpenRouter's own order, filtered to tool-capable models, with price per million tokens and an
+  estimated cost for a typical task. The rank is the order OpenRouter returns; it is not documented as usage rank.
+- The picker opens by itself on the first message of a new chat, and when a later message looks like coding
+  (a keyword check, no LLM call). Enter keeps the current model. A false positive costs one keypress.
+- Tools are independent of the model. Any model with tool calling can use any tool.
+
+## Context trimming
+
+The saved chat is never changed. Before each model call, if history plus the fixed system prompt and tool list
+exceeds `context_tokens` (default 24000, estimated as characters / 4):
+1. shorten old tool results to 300 characters;
+2. if still over, replace the oldest whole turns with one digest message (user requests, tool names and the first
+   line of each result, so file paths and job ids survive), keeping the last two turns intact.
+Cuts happen only at user-message boundaries so a tool call is never separated from its result. No LLM call is made.
+
+## Video and media server (`servers/media_server.py`)
+
+Key behaviours:
+- **Job journal.** `generate_video` appends a `submit` line to `<project>/.ocode/video_jobs.jsonl` the moment OpenRouter
+  accepts the job, and a `done` line when it finishes. `list_video_jobs` shows submits without a done. This is what
+  makes `/jobs recover` possible after a crash, because the client never learns the job id otherwise.
+- **Ctrl-C during a paid call.** The server tool keeps running (the job is already submitted and paid). The client
+  charges the estimate to the budget and points to `/jobs recover`.
+- **Output settings.** Default save folder is the launch folder, format mp4. `set_output_settings` writes
+  `<project>/.ocode/output.json`. Other formats: mov and mkv by re-wrapping, webm by re-encoding with ffmpeg.
+- **Search.** Uses OpenRouter's web plugin with the Exa engine set explicitly. Without `engine: exa` the plugin can
+  silently skip the search for some models; the tool warns when no sources come back.
+- **Download.** `yt-dlp` with `--no-playlist`, converts to the chosen format, prefers H.264 and AAC for mp4/mov,
+  optional subtitles (fetch, embed, or subtitles-only). Only http(s) URLs; arguments are passed as a list with `--`
+  before the URL.
+- **Podcast audio.** Parses `NAME: text` lines, drops headings, stage notes and the Sources list, assigns a voice per
+  speaker, calls OpenRouter's `/audio/speech` in parallel (4 at a time), joins the pieces with ffmpeg, and reads the
+  real billed cost from `/generation`. Any part not yet visible in billing is estimated and flagged.
+- **Resources and prompts.** `project://context` (the folder's PROJECT.md; see `examples/PROJECT.example.md`) is loaded into the system prompt; other resources are
+  readable through a built-in `read_resource` tool. Prompts: `episode_plan`, `story_outline`, `story_chapter`,
+  `podcast_script`.
+
+## Code server (`servers/code_server.py`)
+
+Read-only: `read_file` (numbered lines), `list_files` (glob), `grep` (regex). Every path is resolved first and must
+stay inside the launch folder, so `../`, absolute paths and symlinks that escape are refused. Secrets (`.env`,
+names containing "secret", `.pem`, `.key`) and `.git` are refused. Binary files and files over 1 MB are skipped.
+Editing and a command runner are planned, each with a diff or an allowlist and an approval step.
+
+## Files the client writes (all under `<launch folder>/.ocode/`, git-ignored)
+
+`config.json` (optional), `output.json`, `mcp.json` (optional per-folder servers), `mcp.log` (server stderr),
+`history` (prompt history), `sessions/*.jsonl`, `video_jobs.jsonl`.
+User-level: `~/.ocode/mcp.json`.
+
+## Key handling
+
+The OpenRouter key comes from `OPENROUTER_API_KEY` or a secrets file outside the repo (`~/.ocode/secrets`, or the file named by `secrets_file`). Each server reads it itself; the client does not pass it to them. It is never printed, never
+written to config, and is scrubbed from saved sessions. Only the normal key is used, never an admin key.
+
+## Decisions and why
+
+- **Own client rather than adapting an existing one:** to control cost gating, the model picker and the job journal.
+- **Python, prompt_toolkit, rich:** installed already, and lighter than a full-screen TUI framework.
+- **Rule-based, not LLM-based, routing and trimming:** an LLM doing it would add cost and latency to save cost.
+- **A small custom code server instead of the stock filesystem server:** the stock one needs Node and has no hook for
+  diff-then-approve. Exact-match edits (planned) keep weaker models from corrupting files.
+- **Servers are plain stdio MCP servers in the repo:** other MCP clients can use them too, and the client has no special knowledge of them.
+
+## Known limits
+
+- OpenRouter video charges can post late, so "key $X left" may read high; spend from earlier or crashed sessions is
+  not in the session total.
+- stdio MCP servers only. No automated test suite; behaviour was checked by hand and with scripted terminal sessions.
+- Podcast audio quality depends on the TTS model; the default (Kokoro) is cheapest, not necessarily best.
+- Cheap default models are weak at multi-file coding; choose a stronger one in `/task` for that.

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "openrouter-video": {
+      "command": "/ABSOLUTE/PATH/TO/media-venv/bin/python",
+      "args": ["/ABSOLUTE/PATH/TO/ocode-repo/servers/media_server.py"]
+    },
+    "code": {
+      "command": "/ABSOLUTE/PATH/TO/ocode-repo/.venv/bin/python",
+      "args": ["/ABSOLUTE/PATH/TO/ocode-repo/servers/code_server.py"]
+    }
+  }
+}

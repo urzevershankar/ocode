@@ -1,0 +1,509 @@
+"""ocode: terminal MCP client with permission gate and budget."""
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+from prompt_toolkit import PromptSession
+from prompt_toolkit.formatted_text import HTML
+from prompt_toolkit.history import FileHistory
+from prompt_toolkit.shortcuts import choice
+from rich.console import Console
+
+from .ctx import build_view, est_tokens
+from .config import load_api_key, load_config
+from .gate import PAID_ESTIMATORS, SMALL_CAP, Budget, estimate_video_cost, tier
+from .fallback import free_candidates, stream_with_fallback
+from .mcp_manager import MCPManager
+from .openrouter import OpenRouter
+from .sessions import SessionStore
+from .tasks import TASKS, candidates, describe, looks_like_coding
+
+console = Console()
+MAX_STEPS = 8
+HELP = """/task         say what you are doing; pick a model for it with prices + OpenRouter ranking
+/model        pick a model (arrows+Enter); /model <id> sets directly
+/model <id>   switch model       /models [text]  search models (free = :free)
+/budget [N]   show/set session cap   /cost          spend breakdown
+/allow writes toggle write-tool auto-approve        /mcp   list tools + tiers
+/sessions     list saved chats       /resume [id]  continue a saved chat (latest if no id)
+/jobs [all|recover]   video jobs from the journal; recover = finish pending ones (free)
+/output       choose where videos are saved + format (questions); default = this folder, mp4
+/resources    list server resources  /prompts   list server prompts
+/prompt <name> [k=v ...]   run a server prompt    /context   prompt size vs limit
+/clear        start a fresh chat     /help         /exit  (also /quit, /q, exit, Ctrl-D)
+Ctrl-C during a turn cancels it; a video job already submitted keeps rendering (see /jobs)."""
+
+
+def system_prompt(project: Path, project_md: str | None = None) -> str:
+    base = ("You are ocode, a terminal assistant that helps create AI videos using the available tools. "
+            "Be concise. Never claim a video was generated unless a tool result says so. "
+            "Paid tools ask the user for approval; if denied or refused, do not retry them. "
+            "For code questions: explore with list_files/grep, read_file before answering, and never guess file contents. "
+            "Videos are saved in the folder ocode was started in, as mp4, by default; do not ask about this. "
+            "Only if the user asks to store videos elsewhere or in another format: ask where (folder) and which format "
+            "(mp4, mov, mkv, webm), repeat their answers back, and after they confirm call set_output_settings.")
+    if project_md is None:
+        pm = project / "PROJECT.md"
+        project_md = pm.read_text() if pm.exists() else ""
+    if project_md:
+        base += "\n\nProject context:\n" + project_md[:12000]
+    return base
+
+
+def resolve_project(explicit: str | None) -> Path:
+    """The folder you run ocode in is the project (or --project DIR)."""
+    return Path(explicit).expanduser().resolve() if explicit else Path.cwd()
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="ocode")
+    ap.add_argument("--resume", nargs="?", const="latest", metavar="ID", help="continue the latest (or given) saved chat")
+    ap.add_argument("--project", metavar="DIR", help="project folder (default: the current folder)")
+    args_cli = ap.parse_args()
+    project = resolve_project(args_cli.project)
+    cfg = load_config(project)
+    api_key = load_api_key(cfg["secrets_file"])
+    or_ = OpenRouter(api_key)
+    store = SessionStore(project, api_key)
+    model = cfg["default_model"]
+    budget = Budget(float(cfg["budget_usd"]))
+    overrides = cfg.get("tool_tiers", {})
+    allow_writes = False
+    messages: list[dict] = []
+    (project / ".ocode").mkdir(exist_ok=True)
+
+    def resume(sid: str | None) -> bool:
+        nonlocal model
+        loaded = store.load(sid)
+        if not loaded:
+            return False
+        msgs, meta = loaded
+        messages[:] = msgs
+        if meta.get("model") in or_.model_ids():
+            model = meta["model"]
+        budget.llm, budget.video = meta.get("llm", 0.0), meta.get("video", 0.0)
+        console.print(f"[green]resumed {store.path.stem}: {len(msgs)} messages, spent ${budget.total:.3f}[/green]")
+        return True
+
+    if args_cli.resume:
+        if not resume(None if args_cli.resume == "latest" else args_cli.resume):
+            console.print("[yellow]no saved session found; starting fresh[/yellow]")
+    session = PromptSession(history=FileHistory(str(project / ".ocode" / "history")))
+    session.bottom_toolbar = lambda: toolbar()
+
+    mcp = MCPManager()
+    servers = MCPManager.load_servers(project)
+    mcp.start(servers, project / ".ocode" / "mcp.log", project)
+    tools = mcp.openai_tools()
+    if mcp.resources:
+        tools.append({"type": "function", "function": {
+            "name": "ocode__read_resource",
+            "description": "Read an MCP server resource by URI. Available: " + "; ".join(
+                f"{u} ({n})" for _, u, n, _ in mcp.resources),
+            "parameters": {"type": "object", "properties": {"uri": {"type": "string"}}, "required": ["uri"]}}})
+    ctx_uri = next((u for _, u, _, _ in mcp.resources if u.endswith("://context")), None)
+    sysmsg = {"role": "system", "content": system_prompt(project, mcp.read_resource(ctx_uri) if ctx_uri else None)}
+    ctx_limit = int(cfg.get("context_tokens", 24000))
+    sys_tokens = est_tokens([sysmsg]) + len(json.dumps(tools)) // 4
+    video_models = or_.video_models()
+
+    key = {"left": None, "base": None}
+    state = {"start": None}  # per-budget spend at startup, for lag-adjusted balance
+
+    def refresh_key():
+        """Remaining = tightest of the key limit and any guardrail budgets. Video charges can post
+        late, so spend is max(posted, spend_at_start + this session's spend)."""
+        info = or_.key_info()
+        if not info:
+            return
+        bl = [(b["limit_usd"], b["spend_usd"]) for b in info.get("budgets", []) if b.get("limit_usd") is not None]
+        if not bl and info.get("limit") is not None:
+            bl = [(info["limit"], info.get("usage", 0.0))]
+        if not bl:
+            return
+        if state["start"] is None:
+            state["start"] = [sp for _, sp in bl]
+        key["left"] = min(lim - max(sp, st + budget.total) for (lim, sp), st in zip(bl, state["start"]))
+
+    def price_tag(mid: str) -> tuple[bool, str]:
+        """(is_free, label) from the catalog."""
+        m = next((x for x in or_.models() if x["id"] == mid), None)
+        if mid.endswith(":free") or (m and float(m["pricing"].get("prompt", 1)) == 0 and float(m["pricing"].get("completion", 1)) == 0):
+            return True, "FREE"
+        if m:
+            p = m["pricing"]
+            return False, f"PAID ${float(p['prompt'])*1e6:.2f}/${float(p['completion'])*1e6:.2f} per M"
+        return False, "PAID"
+
+    def toolbar():
+        free, label = price_tag(model)
+        col = "ansigreen" if free else "ansiyellow"
+        left = f" │ key ${key['left']:.2f} left" if key["left"] is not None else ""
+        return HTML(
+            f" <b>●</b> <style fg='{col}'><b>{model}</b> [{label}]</style>"
+            f" │ session ${budget.total:.3f}/${budget.limit:.2f}{left} │ /model to switch · /help"
+        )
+
+    def pick_model() -> str | None:
+        ids = or_.model_ids()
+        favs = [m for m in cfg["favorite_models"] if m in ids]
+        values = [(m, f"{'● ' if m == model else '  '}{m}   [{price_tag(m)[1]}]") for m in favs]
+        try:
+            return choice("Select model (arrows + Enter, Ctrl-C cancels). More: /models <text>, then /model <id>",
+                          options=values, default=model if model in favs else None, bottom_toolbar=toolbar)
+        except KeyboardInterrupt:
+            return None
+
+    def output_wizard():
+        gs = next((n for n in mcp.tools if n.endswith("__get_output_settings")), None)
+        ss = next((n for n in mcp.tools if n.endswith("__set_output_settings")), None)
+        if not gs or not ss:
+            console.print("[red]the video server has no output settings tools[/red]")
+            return
+        console.print(f"[dim]{mcp.call(gs, {})}[/dim]")
+        try:
+            where = choice("Where should videos be saved?", options=[
+                ("here", f"This folder: {project}  (default)"),
+                ("sub", "A subfolder of this folder (e.g. videos/)"),
+                ("other", "Another folder (full path)")])
+            out_dir = "."
+            if where == "sub":
+                out_dir = input("  subfolder name [videos]: ").strip() or "videos"
+            elif where == "other":
+                out_dir = input("  full folder path: ").strip()
+                if not out_dir:
+                    console.print("cancelled")
+                    return
+            fmt = choice("Which video format?", options=[
+                ("mp4", "mp4  (default, plays everywhere)"), ("mov", "mov  (Apple/editing apps)"),
+                ("mkv", "mkv  (flexible container)"), ("webm", "webm (web; re-encoded, slower)")])
+            if input(f"  Save videos to {out_dir} as .{fmt}? [Y/n] ").strip().lower() in ("n", "no"):
+                console.print("cancelled, nothing changed")
+                return
+        except (KeyboardInterrupt, EOFError):
+            console.print("\ncancelled, nothing changed")
+            return
+        console.print(f"[green]{mcp.call(ss, {'output_dir': out_dir, 'format': fmt})}[/green]")
+
+    def task_wizard(first: bool = False, preset: str | None = None) -> str | None:
+        """Questions -> ranked, priced model list -> user picks. Enter on the first option keeps the current model.
+        preset skips the first question (used when the message already looks like coding). Returns the task key."""
+        nonlocal model
+        free, label = price_tag(model)
+        keep = f"Keep {model} [{label}]" + ("  (default)" if first else "")
+        try:
+            t = preset or choice("What are you about to do?" + (" (Enter = keep current model)" if first else ""),
+                                 options=[("keep", keep)] + [(k, v[0]) for k, v in TASKS.items()], default="keep")
+            if t == "keep":
+                return None
+            pr = "cheapest" if t == "chat" else choice(
+                "What matters most?", options=[("cheapest", "Lowest cost first"),
+                                               ("best", "OpenRouter's top-ranked first (prices shown)")])
+            rows = candidates(or_, t, pr, cfg["favorite_models"])
+            if not rows:
+                console.print("[yellow]no tool-capable models found for that task; keeping current[/yellow]")
+                return t
+            tin, tout = TASKS[t][2]
+            pick = choice(f"{TASKS[t][0]}: est. cost is for ~{tin // 1000}k tokens in / {tout // 1000}k out. Pick a model",
+                          options=[("keep", f"Keep {model} [{label}]")] + [(r["id"], describe(r, t)) for r in rows],
+                          default="keep")
+        except (KeyboardInterrupt, EOFError):
+            console.print("\nkept current model")
+            return None
+        if pick != "keep":
+            model = pick
+        console.print(f"model → [cyan]{model}[/cyan] \\[{price_tag(model)[1]}]")
+        return t
+
+    refresh_key()
+    console.print(f"[bold]ocode[/bold] in {project}")
+    if not servers:
+        console.print("[yellow]no MCP servers configured (~/.ocode/mcp.json or <folder>/.ocode/mcp.json): chat only.[/yellow]")
+    console.print(f"MCP tools: {len(tools)}" + "".join(f"  [red]{n} failed: {e}[/red]" for n, e in mcp.errors.items()))
+    console.print(f"model: [cyan]{model}[/cyan]   session budget ${budget.limit:.2f}   (/help)\n")
+
+    def run_tool(c: dict) -> str:
+        nonlocal allow_writes
+        try:
+            args = json.loads(c["arguments"] or "{}")
+        except json.JSONDecodeError:
+            return "[error] invalid JSON arguments"
+        if c["name"] == "ocode__read_resource":
+            console.print(f"[yellow]→ read_resource[/yellow] {args.get('uri')}")
+            return mcp.read_resource(str(args.get("uri", "")))[:20000]
+        if c["name"] not in mcp.tools:
+            return "[error] unknown tool"
+        console.print(f"[yellow]→ {c['name']}[/yellow] {json.dumps(args)[:300]}")
+        t = tier(c["name"], overrides)
+        est = None
+        if t == "paid":
+            short = c["name"].split("__", 1)[-1]
+            if short in PAID_ESTIMATORS:
+                et = next((n for n in mcp.tools if n.endswith("__" + PAID_ESTIMATORS[short])), None)
+                out = mcp.call(et, {k: v for k, v in args.items() if k in ("script_path", "model")}) if et else ""
+                m = re.search(r"cost \$([0-9.]+)", out)
+                est, desc = (float(m.group(1)) if m else None), out.split(". cost")[0][:150] or short
+            else:
+                est, eff = estimate_video_cost(video_models, args)
+                desc = f"{eff['model']} {eff['duration']}s {eff['resolution']}"
+            if est is not None and est > budget.remaining:
+                msg = f"[refused: est ${est:.2f} exceeds remaining session budget ${budget.remaining:.2f}; user can raise it with /budget]"
+                console.print(f"[red]{msg}[/red]")
+                return msg
+            if budget.remaining <= 0:
+                return "[refused: session budget exhausted]"
+            cost_txt = (f"est ${est:.4f}" if est < 0.01 else f"est ${est:.2f}") if est is not None else "cost UNKNOWN"
+            if input(f"  PAID: {desc}, {cost_txt}, budget left ${budget.remaining:.2f}. Run? [y/N] ").strip().lower() != "y":
+                return "[denied by user]"
+        elif t == "small":
+            if budget.remaining < SMALL_CAP:
+                return f"[refused: session budget has less than ${SMALL_CAP:.2f} left; user can raise it with /budget]"
+        elif t == "write" and not allow_writes:
+            if input("  This tool may change files. Run? [y/N] ").strip().lower() != "y":
+                return "[denied by user]"
+        try:
+            result = mcp.call(c["name"], args)
+        except KeyboardInterrupt:
+            if t == "paid":
+                budget.video += est or 0.0  # assume it will be charged
+                console.print(f"\n[red]interrupted. The job was already submitted and keeps rendering "
+                              f"(counted ~${est or 0:.2f} against the budget). Use /jobs to see it, /jobs recover to download.[/red]")
+                return "[interrupted by user; the video job may still be running. Do not resubmit; tell the user to run /jobs recover]"
+            console.print("\n[red]interrupted[/red]")
+            return "[interrupted by user]"
+        if t == "paid":
+            m = re.search(r"cost \$([0-9.]+)", result)
+            charged = float(m.group(1)) if m else (est or 0.0)
+            budget.video += charged
+            refresh_key()
+            console.print(f"[magenta]{'audio' if 'podcast' in c['name'] else 'video'} cost ${charged:.4f}[/magenta]")
+        if t == "small":
+            m = re.search(r"cost \$([0-9.]+)", result)
+            charged = float(m.group(1)) if m else SMALL_CAP  # unknown cost: assume the cap
+            budget.llm += charged
+            refresh_key()
+            console.print(f"[magenta]search cost ${charged:.4f}[/magenta]")
+        console.print(f"[dim]{result[:400]}[/dim]")
+        return result
+
+    def jobs_tool() -> str | None:
+        return next((n for n in mcp.tools if n.endswith("__list_video_jobs")), None)
+
+    def pending_jobs() -> list[str]:
+        jt = jobs_tool()
+        if not jt:
+            return []
+        return [ln for ln in mcp.call(jt, {"pending_only": True}).splitlines() if "PENDING" in ln]
+
+    def note_pending():
+        try:
+            rows = pending_jobs()
+        except Exception:
+            return
+        if rows:
+            console.print(f"[yellow]{len(rows)} video job(s) never finished (earlier crash or Ctrl-C): /jobs to view, /jobs recover to download.[/yellow]")
+            console.print("[dim]Their cost is not in this session's budget; it shows in the key balance once OpenRouter posts it.[/dim]")
+
+    note_pending()
+    pending_prompt = None
+    asked_task = {"done": bool(messages), "coding": bool(messages)}  # resumed chats keep their model
+    notified = {"n": 0}
+
+    while True:
+        try:
+            text = session.prompt("> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if not text:
+            continue
+        if text.lower() in ("exit", "quit"):
+            break
+        if text.startswith("/"):
+            cmd, _, arg = text.partition(" ")
+            arg = arg.strip()
+            if cmd in ("/exit", "/quit", "/q"):
+                break
+            elif cmd == "/help":
+                console.print(HELP)
+            elif cmd == "/cost":
+                console.print(f"chat ${budget.llm:.4f} + video ${budget.video:.3f} = ${budget.total:.3f} of ${budget.limit:.2f}")
+                if key["left"] is not None:
+                    console.print(f"key remaining ${key['left']:.2f}")
+            elif cmd == "/budget":
+                if arg:
+                    try:
+                        budget.limit = float(arg)
+                    except ValueError:
+                        console.print("[red]usage: /budget 5[/red]")
+                console.print(f"session budget ${budget.limit:.2f}, spent ${budget.total:.3f}")
+            elif cmd == "/allow" and arg == "writes":
+                allow_writes = not allow_writes
+                console.print(f"write tools auto-approve: {allow_writes}")
+            elif cmd == "/mcp":
+                for ns in mcp.tools:
+                    console.print(f"{ns}  [dim]{tier(ns, overrides)}[/dim]")
+                for n, e in mcp.errors.items():
+                    console.print(f"[red]{n}: {e}[/red]")
+            elif cmd == "/jobs":
+                jt = jobs_tool()
+                if not jt:
+                    console.print("[red]no job journal available (server lacks list_video_jobs)[/red]")
+                elif arg == "recover":
+                    gt = next((n for n in mcp.tools if n.endswith("__get_video_job")), None)
+                    rows = pending_jobs()
+                    if not rows:
+                        console.print("no pending jobs")
+                    for ln in rows:
+                        jid = ln.split()[0]
+                        console.print(f"checking {jid} ...", highlight=False)
+                        try:
+                            console.print(mcp.call(gt, {"job_id": jid}), markup=False, highlight=False)
+                        except KeyboardInterrupt:
+                            console.print("[red]stopped[/red]")
+                            break
+                else:
+                    console.print(mcp.call(jt, {"pending_only": arg != "all"}), markup=False, highlight=False)
+            elif cmd == "/task":
+                task_wizard()
+            elif cmd == "/output":
+                output_wizard()
+            elif cmd == "/resources":
+                for srv, uri, name, desc in mcp.resources:
+                    console.print(f"{uri}  {name}  {desc[:70]}", markup=False, highlight=False)
+                if not mcp.resources:
+                    console.print("no resources")
+            elif cmd == "/prompts":
+                for n, (srv, pr) in mcp.prompts.items():
+                    a = " ".join(x.name + ("" if x.required else "?") for x in (pr.arguments or []))
+                    console.print(f"{n} {a}  {pr.description or ''}", markup=False, highlight=False)
+                if not mcp.prompts:
+                    console.print("no prompts")
+            elif cmd == "/prompt":
+                name, _, rest = arg.partition(" ")
+                if name not in mcp.prompts:
+                    console.print("[red]unknown prompt[/red] (see /prompts). Usage: /prompt <name> key=value ... (last value may contain spaces)")
+                    continue
+                pargs = [a.name for a in (mcp.prompts[name][1].arguments or [])]
+                vals, rest = {}, rest.strip()
+                for i, k in enumerate(pargs):
+                    if f"{k}=" not in rest:
+                        continue
+                    after = rest.split(f"{k}=", 1)[1]
+                    nxt = [after.find(f" {o}=") for o in pargs[i + 1:] if f" {o}=" in after]
+                    vals[k] = (after[:min(nxt)] if nxt else after).strip()
+                missing = [k for k in pargs if k not in vals and next(a for a in mcp.prompts[name][1].arguments if a.name == k).required]
+                if missing:
+                    console.print(f"[red]missing: {', '.join(missing)}[/red]")
+                    continue
+                text = mcp.get_prompt(name, vals)
+                console.print(f"[dim]{text[:300]}[/dim]")
+                pending_prompt = text
+            elif cmd == "/context":
+                view, dropped = build_view(messages, ctx_limit, sys_tokens)
+                console.print(f"history ~{est_tokens(messages)} tok, sent ~{est_tokens(view) + sys_tokens} tok (limit {ctx_limit}, fixed system+tools ~{sys_tokens}); {dropped} earlier turn(s) condensed")
+            elif cmd == "/clear":
+                messages.clear()
+                asked_task["done"] = False
+                asked_task["coding"] = False
+                store.path = None
+                store.saved = 0
+                console.print("cleared (the previous chat stays saved; see /sessions)")
+            elif cmd == "/sessions":
+                rows = store.recent()
+                for sid, first, n in rows:
+                    console.print(f"{sid}  {n:>3} msgs  {first}", markup=False, highlight=False)
+                if not rows:
+                    console.print("no saved sessions yet")
+            elif cmd == "/resume":
+                if not resume(arg or None):
+                    console.print("[red]no matching session[/red] (see /sessions)")
+            elif cmd == "/model":
+                if not arg:
+                    chosen = pick_model()
+                    if chosen:
+                        model = chosen
+                elif arg in or_.model_ids():
+                    model = arg
+                else:
+                    console.print("[red]unknown model id[/red] (try /models <text>)")
+                if arg == "" or arg in or_.model_ids():
+                    console.print(f"model → [cyan]{model}[/cyan] \\[{price_tag(model)[1]}]")
+            elif cmd == "/models":
+                for m in [m for m in or_.models() if arg.lower() in m["id"].lower()][:25]:
+                    p = m["pricing"]
+                    pr = "free" if m["id"].endswith(":free") else f"${float(p['prompt'])*1e6:.2f}/${float(p['completion'])*1e6:.2f} per M"
+                    console.print(f"{m['id']}  [dim]{pr}[/dim]")
+            else:
+                console.print("[red]unknown command[/red]")
+            if pending_prompt is None:
+                continue
+            text, pending_prompt = pending_prompt, None  # /prompt: send the expanded text as a user turn
+
+        if budget.remaining <= 0:
+            console.print("[red]session budget exhausted. Raise it with /budget N[/red]")
+            continue
+        if not asked_task["coding"] and looks_like_coding(text):
+            console.print("[dim]This looks like a coding task: choose a model by cost (Enter keeps the current one).[/dim]")
+            task_wizard(first=True, preset="coding")
+            asked_task["coding"] = True
+        elif not messages and not asked_task["done"]:
+            if task_wizard(first=True) == "coding":  # new chat: ask what this is for before the first request
+                asked_task["coding"] = True
+        asked_task["done"] = True
+        messages.append({"role": "user", "content": text})
+        mark = len(messages) - 1
+        try:
+            for _ in range(MAX_STEPS):
+                reply, calls = "", []
+                def on_switch(failed, nxt, err):
+                    console.print(f"[yellow]↻ {failed} unavailable ({getattr(err, 'status_code', type(err).__name__)}); trying free model {nxt}[/yellow]")
+
+                cands = free_candidates(or_, model, cfg["favorite_models"], bool(tools), lambda m: price_tag(m)[0])
+                view, dropped = build_view(messages, ctx_limit, sys_tokens)
+                if dropped and dropped != notified["n"]:
+                    console.print(f"[dim]context over {ctx_limit} tokens: {dropped} earlier turn(s) condensed in what is sent (full chat stays saved)[/dim]")
+                    notified["n"] = dropped
+                for kind, val, used in stream_with_fallback(or_, cands, [sysmsg] + view, tools or None, on_switch):
+                    if used != model:
+                        model = used
+                        console.print(f"[green]model → {model} \\[FREE] (fallback; /model to change)[/green]")
+                    if kind == "text":
+                        reply += val
+                        console.print(val, end="", highlight=False, markup=False)
+                    elif kind == "tool_calls":
+                        calls = val
+                    else:
+                        budget.llm += val
+                if reply:
+                    console.print()
+                am = {"role": "assistant", "content": reply or None}
+                if calls:
+                    am["tool_calls"] = [{"id": c["id"], "type": "function",
+                                         "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}} for c in calls]
+                messages.append(am)
+                if not calls:
+                    break
+                for c in calls:
+                    messages.append({"role": "tool", "tool_call_id": c["id"], "content": run_tool(c)})
+        except KeyboardInterrupt:
+            # cancel the turn but keep what already happened if tools ran (their results are real);
+            # drop a dangling assistant tool_call message that has no results
+            idx = next((i for i in range(len(messages) - 1, mark, -1) if messages[i].get("tool_calls")), None)
+            if idx is not None and sum(1 for m in messages[idx + 1:] if m.get("role") == "tool") < len(messages[idx]["tool_calls"]):
+                del messages[idx:]  # incomplete tool round: results missing, would be rejected by the API
+            console.print("\n[red]turn cancelled[/red]")
+        except Exception as e:
+            del messages[mark:]
+            console.print(f"\n[red]error:[/red] {type(e).__name__}: {str(e)[:300]}")
+            if price_tag(model)[0] and type(e).__name__ in ("RateLimitError", "APIStatusError", "BadRequestError"):
+                console.print("[yellow]All free models in your list failed. Wait a bit, or /model to pick a paid one such as Haiku (nothing paid is ever selected for you).[/yellow]")
+        store.persist(messages, model, budget.llm, budget.video)
+        refresh_key()
+
+    mcp.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

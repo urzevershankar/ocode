@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.egg-info/
+.ocode/
+secrets
+.env
+.env.*
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.mp3
+*.wav

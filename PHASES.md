@@ -1,0 +1,34 @@
+# ocode phases
+
+ocode is a general MCP client tied to OpenRouter (one key, one balance). Each phase must compile, run and
+meet its pass/fail line before the next starts.
+
+## Done
+- Phase A built: `web_search` (Exa via OpenRouter, ~$0.007, auto-approved under 2 cents, needs `engine: exa` or the plugin silently skips), `download_video` (yt-dlp, converts to the chosen format), prompts `story_outline` / `story_chapter` / `podcast_script`, `estimate_podcast_audio` + `podcast_audio` (OpenRouter TTS, default hexgrad/kokoro-82m, ~$0.0008/min, 4 parallel calls, real cost from /generation).
+- Video creation, job recovery, context trimming, MCP resources/prompts, per-folder projects, output settings,
+  task-based model picker (`/task`, OpenRouter category ranking + prices).
+
+## Phase A: content and web (built 2026-12-05; podcast audio quality needs a listening test)
+| Step | What | Pass/fail |
+|---|---|---|
+| A1 Web search | `web_search(query)` tool in the video server, using OpenRouter's web plugin (Exa, ~$0.007/request + tokens, same key, no new account). Small-cost tier: auto-approve under a cap, always counted in the session budget. | "latest news on X" returns an answer with source URLs and the cost; budget total includes it. |
+| A2 Video download | `download_video(url)` via yt-dlp (already installed), saved in the launch folder using the output settings (folder, format). Write tier: shows the URL and asks y/N. Single videos only; playlists refused unless asked. | Given a URL, the file appears in the folder with its title as name, in the chosen format. Only for content you have the right to download; site terms apply. |
+| A3 Story | MCP prompts `story_outline` and `story_chapter`; saved with `save_note` (exists). | A 3-chapter outline and chapter 1 saved as .md files in the folder. |
+| A4 Podcast | Script: MCP prompt `podcast_script` (two hosts, segments, timings) saved as .md. Audio (only if chosen): OpenRouter audio-output models, cost shown before each run. | Script saved. If audio: a ~2 min mp3 in the folder, cost shown first. |
+| A5 Test + commit (done) | Free paths tested by driving the terminal; paid paths run once with approval. | All of the above, then one commit. |
+
+## Phase B (next): coding tools
+Steps: B1 read-only tools (built: servers/code_server.py read_file/list_files/grep, confined to the launch folder, auto-approved) -> B2 edit_file/write_file with diff + y/N -> B3 allowlisted run_command.
+Use existing MCP servers plus a thin permission layer; do not hand-build editors.
+- Filesystem server limited to the launch folder: read, search, edit.
+- Every write shows a diff and asks y/N. Never outside the folder, never `.git` or secrets files.
+- Shell via an allowlist (git status/diff/log, test runner, linters); anything else asks each time.
+- `/task` coding already picks the model (ranking + cost shown).
+- Pass: fix a small bug across two files; each change is shown before it is applied; tests run and pass.
+
+## Phase C: other tasks (pick later)
+- Image generation for first frames (today done by hand with Gemini).
+- Read PDFs and documents; summarize into notes.
+- Captions/subtitles for videos (ffmpeg + speech-to-text), thumbnails.
+- LLM-written summaries for context trimming (today it is a free mechanical digest).
+- Scheduled or repeated tasks.

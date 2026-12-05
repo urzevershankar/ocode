@@ -1,0 +1,104 @@
+# ocode
+
+A terminal MCP client built around [OpenRouter](https://openrouter.ai): one API key,
+any model, and every paid action gated by cost. Started for AI video creation; it now also does web search,
+video download, story and podcast creation, and (read-only so far) code exploration.
+
+Run `ocode` in any folder. That folder is the project: videos, notes, history and settings all live there.
+
+```
+mkdir ~/my-project && cd ~/my-project && ocode
+```
+
+## What you can do
+
+| Task | How |
+|---|---|
+| Chat with a cheap or free model | just type; `/model` or `/task` to change model |
+| Pick a model for the job, with prices | `/task` (also opens by itself on the first message, and on coding requests) |
+| Generate videos from prompts | ask in plain words; each paid call shows an estimate and asks y/N |
+| Merge clips, save shot lists | `merge_videos`, `save_shots`, `read_shots` |
+| Recover a video job after a crash or Ctrl-C | `/jobs`, `/jobs recover` |
+| Search the web with sources | ask; about $0.007 per search, auto-approved under 2 cents |
+| Download a video (and subtitles) from a URL | ask with the URL; shows the URL and asks y/N |
+| Write a story or a podcast script | `/prompt story_outline ...`, `/prompt podcast_script ...` |
+| Turn a podcast script into an mp3 | ask; estimate first, one voice per speaker |
+| Read and search code in the folder | ask a code question (read-only tools, auto-approved) |
+| Choose where videos are saved and the format | `/output` (default: this folder, mp4) |
+
+Slash commands: `/help` lists them all (`/model /models /task /budget /cost /allow writes /mcp /output /jobs
+/resources /prompts /prompt /context /sessions /resume /clear /exit`).
+
+## Quick start
+
+See [HOW_TO_RUN_LOCALLY.md](HOW_TO_RUN_LOCALLY.md). Short version: Python 3.11, `pip install -e .`, put your
+OpenRouter key in `OPENROUTER_API_KEY`, register the two servers in `~/.ocode/mcp.json` (see `examples/`), run `ocode`.
+
+## How ocode differs from other MCP tools
+
+First, the terms. An MCP **server** exposes tools (the reference filesystem or fetch servers are examples). An MCP
+**client** connects to servers and lets a model use them. ocode is a client. It also ships two small servers of its
+own (`servers/media_server.py` and `servers/code_server.py`), but you can plug in any stdio MCP server.
+
+Compared with general-purpose MCP clients, ocode is deliberately narrower and more money-aware:
+
+- **One provider, any model.** All models go through OpenRouter with one key. The tools never know which model is
+  calling them; any model with tool calling works.
+- **Cost is a first-class permission.** Tools have tiers: `auto` (read-only), `small` (a few cents, auto-run under a
+  cap, always counted), `paid` (shows an estimate and asks y/N), `write` (asks y/N). A session budget (default $5)
+  refuses spending past the cap, and the status bar shows the real key balance from OpenRouter.
+- **Task-based model picker.** On a new task, ocode asks what you are doing and lists models in OpenRouter's own
+  ranking for that category, with price per million tokens and an estimated cost per task. It never switches you
+  to a paid model on its own; free models only fall back to other free models.
+- **The launch folder is the project.** Output files, history, sessions, settings and the job journal live there
+  with no setup. The default save location and format can be changed through a question-and-answer wizard.
+- **Built for long, paid, asynchronous jobs.** Video jobs are journaled when submitted, so a crash or Ctrl-C does
+  not lose a job you already paid for.
+- **Cheap by default.** Old turns are condensed to a token limit (the saved history is untouched), and the default
+  model costs a fraction of a cent per turn.
+
+What ocode does **not** have (so you can choose the right tool):
+
+- Code editing and a command runner are not built yet (Phase B2/B3 in [PHASES.md](PHASES.md)). Today it can read
+  and search code, not change it.
+- No subagents, plan mode, hooks or skills.
+- stdio MCP servers only: no HTTP/SSE remote servers and no OAuth sign-in.
+- Quality depends on the model you pick. The cheap default is weak at multi-file coding.
+- It is a young project, tested by hand and by scripted terminal sessions; there is no automated test suite yet,
+  and it has only been run on macOS.
+
+## Cost and safety at a glance
+
+- Never prints or stores your key; it is read from the environment or a secrets file outside the repo.
+- Paid tools always show an estimate first. Real video generation, podcast audio and web search report the actual
+  cost afterwards and add it to the session total.
+- Downloading is only for content you have the right to download; each URL is shown for approval.
+- Code tools are confined to the launch folder and refuse secrets, key files and `.git`.
+
+## Layout
+
+```
+ocode/              the client (cli, MCP manager, permission gate, model picker, context trimming, sessions)
+servers/
+  media_server.py   video, search, download, podcast audio, notes, prompts (MCP server)
+  code_server.py    read-only code tools (MCP server)
+  requirements.txt
+examples/           mcp.example.json, PROJECT.example.md
+DESIGN.md           how it works and why
+PHASES.md           what is built and what is next
+HOW_TO_RUN_LOCALLY.md
+```
+
+## Responsible use
+
+- Downloading with `download_video` is only for content you own, that is openly licensed or in the public domain,
+  or that you otherwise have the right to download. You are responsible for following each site's terms and the law.
+  ocode does not search for or target pirate sites, and it cannot get around DRM.
+- Generated media is subject to OpenRouter's and each model provider's terms.
+- ocode is an independent project. It is not affiliated with, endorsed by or sponsored by OpenRouter.
+- Costs are estimates until OpenRouter bills them. The budget cap is a safeguard, not a guarantee; check your
+  OpenRouter dashboard.
+
+## License
+
+MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Shankar Muthu.
