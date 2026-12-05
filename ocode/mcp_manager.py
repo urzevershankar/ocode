@@ -107,10 +107,15 @@ class MCPManager:
         return "\n".join(m.content.text for m in res.messages if getattr(m.content, "type", "") == "text")
 
     def call(self, ns_name: str, args: dict) -> str:
+        return self.call_rich(ns_name, args)[0]
+
+    def call_rich(self, ns_name: str, args: dict) -> tuple[str, list[tuple[str, str]]]:
+        """Returns (text, images) where images are (mime type, base64 data) pairs from image content blocks."""
         server, tool = self.tools[ns_name]
         res = self._wait(self.sessions[server].call_tool(tool.name, args))
         text = "\n".join(c.text for c in res.content if getattr(c, "type", "") == "text")
-        return ("[tool error] " if res.isError else "") + text
+        images = [(c.mimeType, c.data) for c in res.content if getattr(c, "type", "") == "image"]
+        return ("[tool error] " if res.isError else "") + text, images
 
     def close(self):
         if self._stop:

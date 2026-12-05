@@ -12,7 +12,7 @@ from prompt_toolkit.shortcuts import choice  # noqa: F401  (kept for reference; 
 from rich.console import Console
 from rich.syntax import Syntax
 
-from .ctx import build_view, est_tokens
+from .ctx import build_view, est_tokens, strip_images
 from .config import load_api_key, load_config
 from .keys import GoBack, ask, esc_clears_line, pick as pick_one, yn
 from .gate import PAID_ESTIMATORS, SMALL_CAP, Budget, estimate_video_cost, tier
@@ -51,6 +51,8 @@ def system_prompt(project: Path, project_md: str | None = None, memory_text: str
             "Be concise. Never claim a video was generated unless a tool result says so. "
             "Paid tools ask the user for approval; if denied or refused, do not retry them. "
             "For code questions: explore with list_files/grep, read_file before answering, and never guess file contents. "
+            "To look at a picture in the folder (character reference, first frame, screenshot) call view_image with its path; "
+            "it only works if the current model accepts images, and you cannot see images any other way. "
             "To change code, read the file first, then use edit_file (exact old_text copied from the file, without line numbers) "
             "for small changes, or write_file for new files. Make the smallest change that fixes the problem; the user sees each "
             "diff and approves it, and if they deny one, ask what they want instead of retrying. You cannot run code or tests; "
@@ -290,6 +292,8 @@ def main():
     console.print(f"MCP tools: {len(tools)}" + "".join(f"  [red]{n} failed: {e}[/red]" for n, e in mcp.errors.items()))
     console.print(f"model: [cyan]{model}[/cyan]   session budget ${budget.limit:.2f}   (/help)\n")
 
+    pending_images: list[tuple[str, str]] = []
+
     def run_tool(c: dict) -> str:
         nonlocal allow_writes
         try:
@@ -350,7 +354,7 @@ def main():
                 return "[denied by user]"
         busy.start(TOOL_VERBS.get(c["name"].split("__", 1)[-1]))
         try:
-            result = mcp.call(c["name"], args)
+            result, images = mcp.call_rich(c["name"], args)
         except KeyboardInterrupt:
             busy.stop()
             if t == "paid":
@@ -376,6 +380,17 @@ def main():
             console.print(f"[magenta]search cost ${charged:.4f}[/magenta]")
         if t in ("write", "paid") or c["name"].endswith("__get_video_job"):
             ledger.record(c["name"], result)  # remember files this call produced
+        if images:
+            if or_.sees_images(model):
+                pending_images.extend(images)
+                result = (result + "\n" if result else "") + f"[{len(images)} image attached below for you to look at]"
+            else:
+                vis = [m for m in cfg["favorite_models"] if or_.sees_images(m)][:3]
+                result = (f"[{model} cannot see images. Tell the user to switch with /model to one that can: "
+                          + ", ".join(vis) + "]")
+                console.print(f"[yellow]{model} cannot see images.[/yellow] Try:")
+                for m in vis:
+                    console.print(f"  /model {m}   [dim]\\[{price_tag(m)[1]}][/dim]")
         console.print(f"[dim]{result[:400]}[/dim]")
         return result
 
@@ -606,6 +621,10 @@ def main():
                     break
                 for c in calls:
                     messages.append({"role": "tool", "tool_call_id": c["id"], "content": run_tool(c)})
+                if pending_images:  # tool results can only be text, so images ride in a user message right after them
+                    messages.append({"role": "user", "content": [{"type": "text", "text": "Image(s) from the tool above:"}] + [
+                        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}} for mime, data in pending_images]})
+                    pending_images.clear()
         except KeyboardInterrupt:
             busy.stop()
             # cancel the turn but keep what already happened if tools ran (their results are real);
@@ -624,12 +643,14 @@ def main():
                 for m in alts:
                     console.print(f"  try:  /model {m}   [dim]\\[{price_tag(m)[1]}][/dim]")
                 console.print("  Or ask for a story-level summary without explicit detail. Press \u2191 to re-send your question.")
+                strip_images(messages)
                 store.persist(messages, model, budget.llm, budget.video)
                 refresh_key()
                 continue
             console.print(f"\n[red]error:[/red] {type(e).__name__}: {str(e)[:300]}")
             if price_tag(model)[0] and type(e).__name__ in ("RateLimitError", "APIStatusError", "BadRequestError"):
                 console.print("[yellow]All free models in your list failed. Wait a bit, or /model to pick a paid one such as Haiku (nothing paid is ever selected for you).[/yellow]")
+        strip_images(messages)
         store.persist(messages, model, budget.llm, budget.video)
         refresh_key()
 

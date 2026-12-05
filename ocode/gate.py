@@ -1,7 +1,7 @@
 """Permission tiers, video cost estimation and session budget."""
 
 AUTO_TOOLS = {"list_video_models", "get_video_job", "read_shots", "read_note", "get_output_settings",
-              "list_video_jobs", "estimate_podcast_audio", "read_file", "list_files", "grep"}  # read-only code tools
+              "list_video_jobs", "estimate_podcast_audio", "read_file", "list_files", "grep", "view_image"}  # read-only code tools
 EDIT_TOOLS = {"edit_file", "write_file"}  # code changes: diff shown, always asks (even with /allow writes)
 PAID_TOOLS = {"generate_video", "podcast_audio"}
 PAID_ESTIMATORS = {"podcast_audio": "estimate_podcast_audio"}  # free server tool that prices a call

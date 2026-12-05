@@ -27,7 +27,7 @@ Use existing MCP servers plus a thin permission layer; do not hand-build editors
 - Pass: fix a small bug across two files; each change is shown before it is applied; tests run and pass.
 
 ## Phase C: other tasks (pick later)
-- Image generation for first frames (today done by hand with Gemini).
+- Image reading: built (`view_image`). Image generation for first frames (today done by hand with Gemini) is not.
 - Read PDFs and documents; summarize into notes.
 - Captions/subtitles for videos (ffmpeg + speech-to-text), thumbnails.
 - LLM-written summaries for context trimming (today it is a free mechanical digest).

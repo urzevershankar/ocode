@@ -104,6 +104,11 @@ Key behaviours:
 Read tools (auto-approved): `read_file` (numbered lines), `list_files` (glob), `grep` (regex). Every path is resolved first and must
 stay inside the launch folder, so `../`, absolute paths and symlinks that escape are refused. Secrets (`.env`,
 names containing "secret", `.pem`, `.key`) and `.git` are refused. Binary files and files over 1 MB are skipped.
+`view_image` returns an MCP image block (downscaled to 1024 px JPEG with Pillow). Tool results in the chat API can only be
+text, so the client attaches the image as a user message right after the tool results, only if OpenRouter lists `image` in the
+model's input modalities. Otherwise the tool result tells the model to ask you to switch, and ocode prints vision-capable
+favorites with prices. After the turn the image is replaced by a text note, so saved history and context stay small.
+
 Edit tools: `edit_file` (exact unique text replacement) and `write_file` (create or replace). Both take `dry_run`: the
 client first asks for the diff, shows it, and asks y/N (Esc = no); only then does it call the tool again to write.
 They always ask, even with `/allow writes`, and additionally refuse `.ocode`, folders, binaries and content over 1 MB.

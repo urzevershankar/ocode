@@ -33,6 +33,10 @@ class OpenRouter:
     def model_ids(self) -> set[str]:
         return {m["id"] for m in self.models()}
 
+    def sees_images(self, model_id: str) -> bool:
+        m = next((m for m in self.models() if m["id"] == model_id), None)
+        return bool(m and "image" in (m.get("architecture", {}).get("input_modalities") or []))
+
     def video_models(self) -> list[dict]:
         try:
             r = httpx.get(f"{BASE}/videos/models", headers={"Authorization": f"Bearer {self._key}"}, timeout=30)

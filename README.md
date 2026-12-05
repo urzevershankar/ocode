@@ -24,6 +24,7 @@ mkdir ~/my-project && cd ~/my-project && ocode
 | Write a story or a podcast script | `/prompt story_outline ...`, `/prompt podcast_script ...` |
 | Turn a podcast script into an mp3 | ask; estimate first, one voice per speaker |
 | Read and search code in the folder | ask a code question (read tools, auto-approved) |
+| Show the model a picture (character reference, first frame) | `view_image` on a file in the folder: png, jpg, webp or gif, shrunk to 1024 px first. Needs a model that accepts images (the default qwen3.7-flash and Gemini Flash Lite do; ocode says so and suggests one if not). Chats never store the image itself |
 | Fix or write code in the folder | ask for the change; each edit is shown as a diff and needs y/N (Esc = no). Nothing outside the folder, no `.git`, secrets or `.ocode`. It cannot run code or tests yet |
 | Choose where videos are saved and the format | `/output` (default: this folder, mp4) |
 | Keep context between chats | `/memory`, `/remember`, `/forget` (decisions you approve) and `/files` (what tools created); both are shown to the model in every new chat |

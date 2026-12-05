@@ -6,7 +6,7 @@ import tempfile
 import re
 from pathlib import Path
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
 
 ROOT = Path(os.environ.get("OCODE_PROJECT_DIR") or os.getcwd()).expanduser().resolve()
 SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".ocode", ".idea", ".mypy_cache", "dist", "build"}
@@ -66,6 +66,38 @@ def read_file(path: str, offset: int = 1, limit: int = 2000) -> str:
 
 
 @mcp.tool()
+def view_image(path: str):
+    """Look at an image file (png, jpg, webp, gif) in the project folder, such as a character reference or a first
+    frame. It is downscaled to at most 1024 px before it is sent. Only works if the chosen model can see images."""
+    p, err = _safe(path)
+    if p is None:
+        return err
+    if not p.is_file():
+        return f"Not found: {path}"
+    if p.suffix.lower() not in IMAGE_EXTS:
+        return f"Not an image I can show ({', '.join(sorted(IMAGE_EXTS))} only)"
+    if p.stat().st_size > MAX_IMAGE_FILE:
+        return "Refused: image is larger than 20 MB"
+    try:
+        from PIL import Image as PILImage
+        with PILImage.open(p) as im:
+            im.seek(0)                                   # first frame of a gif
+            im.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))
+            if im.mode not in ("RGB", "L"):
+                im = im.convert("RGB")
+            import io
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=85)
+            return Image(data=buf.getvalue(), format="jpeg")
+    except ImportError:
+        if p.stat().st_size > 4_000_000:
+            return "Refused: image is over 4 MB and Pillow is not installed to shrink it (pip install pillow)"
+        return Image(path=str(p))
+    except Exception as e:
+        return f"Could not read image: {type(e).__name__}: {e}"
+
+
+@mcp.tool()
 def list_files(pattern: str = "**/*", max_results: int = 200) -> str:
     """List files in the project folder matching a glob like '**/*.py' or 'src/**/*.ts'.
     Skips .git, virtualenvs, node_modules, caches and secrets."""
@@ -107,6 +139,9 @@ def grep(pattern: str, path: str = ".", glob: str | None = None, max_results: in
 
 
 MAX_DIFF_LINES = 200
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+MAX_IMAGE_FILE = 20_000_000   # source file cap
+MAX_IMAGE_SIDE = 1024         # longest side sent to the model: keeps token cost low
 
 
 def _write_target(path: str) -> tuple[Path | None, str]:
