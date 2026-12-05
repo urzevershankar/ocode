@@ -86,7 +86,7 @@ What ocode does **not** have (so you can choose the right tool):
 ocode/              the client (cli, MCP manager, permission gate, model picker, context trimming, sessions)
 servers/
   media_server.py   video, search, download, podcast audio, notes, prompts (MCP server)
-  code_server.py    read-only code tools (MCP server)
+  code_server.py    code tools: read, search, edit (MCP server)
   requirements.txt
 examples/           mcp.example.json, PROJECT.example.md
 DESIGN.md           how it works and why

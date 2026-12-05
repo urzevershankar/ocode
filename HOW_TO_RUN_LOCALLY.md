@@ -94,7 +94,7 @@ and a status bar with your key balance. If `MCP tools: 0` or a server shows `fai
 ```
 
 ### Cheap checks (fractions of a cent)
-- Ask "which function in this folder decides X?" after putting some code there: uses the read-only code tools.
+- Ask "which function in this folder decides X?" after putting some code there: uses the read-only code tools. Then "fix it": you get a diff and a y/N before any file changes.
 - Ask it to search the web for something current: about $0.007, shown as `search cost`.
 - Run a story or podcast prompt, for example `/prompt podcast_script topic=why the sky is blue minutes=2`, then
   ask it to save the approved script and turn it into audio (an estimate is shown first; Kokoro is about $0.0008 per minute).

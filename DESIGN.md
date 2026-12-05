@@ -1,7 +1,7 @@
 # ocode design
 
-Status: video creation, web search, video download, story and podcast creation are built (Phase A). Code tools are
-read-only (Phase B1). See [PHASES.md](PHASES.md) for what is next and [README.md](README.md) for the overview.
+Status: video creation, web search, video download, story and podcast creation are built (Phase A). Code tools can read
+and edit with approval (Phase B1, B2); running commands is next (B3). See [PHASES.md](PHASES.md) for what is next and [README.md](README.md) for the overview.
 
 ## Goal
 A terminal agent where one OpenRouter key buys any model, every paid action is visible and approved before it
@@ -101,10 +101,13 @@ Key behaviours:
 
 ## Code server (`servers/code_server.py`)
 
-Read-only: `read_file` (numbered lines), `list_files` (glob), `grep` (regex). Every path is resolved first and must
+Read tools (auto-approved): `read_file` (numbered lines), `list_files` (glob), `grep` (regex). Every path is resolved first and must
 stay inside the launch folder, so `../`, absolute paths and symlinks that escape are refused. Secrets (`.env`,
 names containing "secret", `.pem`, `.key`) and `.git` are refused. Binary files and files over 1 MB are skipped.
-Editing and a command runner are planned, each with a diff or an allowlist and an approval step.
+Edit tools: `edit_file` (exact unique text replacement) and `write_file` (create or replace). Both take `dry_run`: the
+client first asks for the diff, shows it, and asks y/N (Esc = no); only then does it call the tool again to write.
+They always ask, even with `/allow writes`, and additionally refuse `.ocode`, folders, binaries and content over 1 MB.
+Writes are atomic (temp file, then rename). A command runner (tests, linters) is planned with an allowlist.
 
 ## Context across chats
 
