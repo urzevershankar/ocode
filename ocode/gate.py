@@ -2,7 +2,7 @@
 import shlex
 
 AUTO_TOOLS = {"list_video_models", "get_video_job", "read_shots", "read_note", "get_output_settings",
-              "list_video_jobs", "estimate_podcast_audio", "read_file", "list_files", "grep", "view_image"}  # read-only code tools
+              "list_video_jobs", "estimate_podcast_audio", "read_file", "list_files", "grep", "view_image", "read_document"}  # read-only code tools
 EDIT_TOOLS = {"edit_file", "write_file"}  # code changes: diff shown, always asks (even with /allow writes)
 # run_command: (program, subcommand or None) pairs that run without asking. No shell is ever used, and the
 # subcommand must be the first argument, so `git -c x=y status` or `git push` fall through to "ask".
@@ -16,7 +16,7 @@ UNSAFE_FLAGS = ("--output", "-o", "--fix", "--ext-diff", "--textconv", "--write"
                 "--exec", "--open-files-in-pager", "-O")  # flags that write files or run other programs
 PAID_TOOLS = {"generate_video", "podcast_audio"}
 PAID_ESTIMATORS = {"podcast_audio": "estimate_podcast_audio"}  # free server tool that prices a call
-SMALL_TOOLS = {"web_search"}  # a few cents: auto-run under SMALL_CAP, always counted in the budget
+SMALL_TOOLS = {"web_search", "make_captions"}  # a few cents: auto-run under SMALL_CAP, always counted in the budget
 SMALL_CAP = 0.02
 VIDEO_DEFAULTS = {"model": "heygen/heygen-video-1", "duration": 10, "resolution": "480p"}
 

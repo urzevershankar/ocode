@@ -140,6 +140,61 @@ def grep(pattern: str, path: str = ".", glob: str | None = None, max_results: in
     return "\n".join(hits) or "No matches"
 
 
+MAX_DOC_BYTES = 30_000_000
+MAX_DOC_CHARS = 30_000
+
+
+@mcp.tool()
+def read_document(path: str, first_page: int = 1, last_page: int = 0) -> str:
+    """Read the text of a PDF or Word (.docx) file in the project folder. For PDFs, first_page/last_page (1-based) pick
+    a range; last_page=0 means up to 20 pages from first_page. Scanned PDFs without a text layer return nothing.
+    Output is capped, so for a long document read it in page ranges and summarise as you go."""
+    p, err = _safe(path)
+    if p is None:
+        return err
+    if not p.is_file():
+        return f"Not found: {path}"
+    if p.stat().st_size > MAX_DOC_BYTES:
+        return "Refused: document is larger than 30 MB"
+    ext = p.suffix.lower()
+    try:
+        if ext == ".pdf":
+            from pypdf import PdfReader
+            rd = PdfReader(str(p))
+            if rd.is_encrypted:
+                return "Refused: the PDF is password protected"
+            n = len(rd.pages)
+            a = max(int(first_page), 1)
+            b = min(int(last_page) if last_page else a + 19, n)
+            if a > n:
+                return f"The PDF has only {n} pages"
+            parts = [f"--- page {i + 1} ---\n{(rd.pages[i].extract_text() or '').strip()}" for i in range(a - 1, b)]
+            head = f"[pages {a}-{b} of {n}]\n"
+            if not any((rd.pages[i].extract_text() or "").strip() for i in range(a - 1, b)):
+                return head + "No text found. This looks like a scanned PDF (images only); text cannot be extracted without OCR."
+        elif ext == ".docx":
+            import zipfile
+            from xml.etree import ElementTree as ET
+            with zipfile.ZipFile(p) as z:
+                if "word/document.xml" not in z.namelist():
+                    return "Not a valid .docx file"
+                if z.getinfo("word/document.xml").file_size > 50_000_000:
+                    return "Refused: document body is too large"
+                root = ET.fromstring(z.read("word/document.xml"))
+            w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+            parts = ["".join(t.text or "" for t in para.iter(w + "t")) for para in root.iter(w + "p")]
+            head = ""
+        else:
+            return "Unsupported: read_document handles .pdf and .docx; use read_file for text files"
+    except ImportError:
+        return "pypdf is not installed for the code server (pip install pypdf)"
+    except Exception as e:
+        return f"Could not read document: {type(e).__name__}: {e}"
+    text = "\n".join(parts)
+    cut = f"\n[output cut at {MAX_DOC_CHARS} characters; ask for a later page range]" if len(text) > MAX_DOC_CHARS else ""
+    return head + text[:MAX_DOC_CHARS] + cut
+
+
 MAX_DIFF_LINES = 200
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 MAX_IMAGE_FILE = 20_000_000   # source file cap

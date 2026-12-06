@@ -735,6 +735,118 @@ def merge_videos(input_paths: list[str], output_path: str) -> str:
     return f"Merged {len(inputs)} clips ({mode}) into {dest}{note} ({dest.stat().st_size / 1e6:.1f} MB)"
 
 
+def _srt_time(t: float) -> str:
+    ms = int(round(t * 1000))
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+def _duration(path: Path) -> float | None:
+    r = subprocess.run([shutil.which("ffprobe") or "ffprobe", "-v", "error", "-show_entries", "format=duration",
+                        "-of", "default=nw=1:nk=1", str(path)], capture_output=True, text=True)
+    try:
+        return float(r.stdout.strip())
+    except ValueError:
+        return None
+
+
+STT_MODEL = "openai/whisper-large-v3"   # ~$0.03 per hour of audio
+STT_MAX_SECONDS = 40 * 60               # keeps one call under ~2 cents
+STT_CHUNK = 600                         # seconds per request, so no single upload gets large
+
+
+@mcp.tool()
+def make_captions(video_path: str, output_path: str | None = None, language: str | None = None,
+                  model: str = STT_MODEL) -> str:
+    """Write an .srt subtitle file for a video (or audio) file by transcribing its speech with OpenRouter.
+    Costs about $0.03 per hour of audio (a 5 minute clip is under a cent); the real cost is reported.
+    output_path defaults to the same name with .srt next to the video; an existing file is never overwritten.
+    language = optional ISO code such as 'en' or 'ta' (otherwise detected). Limit 40 minutes per call.
+    Burning captions into the picture is not supported (this ffmpeg has no subtitles filter)."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return "ffmpeg not found on PATH"
+    src = _resolve_input(video_path)
+    if not src.is_file():
+        return f"Not found: {video_path}"
+    dest = Path(output_path).expanduser() if output_path else src.with_suffix(".srt")
+    if not dest.is_absolute():
+        dest = PROJECT_DIR / dest
+    if dest.suffix.lower() != ".srt":
+        return "output_path must end in .srt"
+    if dest.exists():
+        return f"Refusing to overwrite existing {dest}; choose another output_path"
+    dur = _duration(src)
+    if dur is None:
+        return "Could not read the file's duration (is it a valid video or audio file?)"
+    if dur > STT_MAX_SECONDS:
+        return f"Refused: {dur / 60:.0f} minutes is over the {STT_MAX_SECONDS // 60} minute limit per call"
+    cues, cost, spoken = [], 0.0, False
+    with tempfile.TemporaryDirectory() as td:
+        for start in range(0, int(dur) + 1, STT_CHUNK):
+            if start >= dur:
+                break
+            piece = Path(td) / f"p{start}.mp3"
+            r = subprocess.run([ffmpeg, "-y", "-ss", str(start), "-t", str(STT_CHUNK), "-i", str(src), "-vn",
+                                "-ac", "1", "-ar", "16000", "-b:a", "32k", str(piece)], capture_output=True, text=True)
+            if r.returncode != 0 or not piece.exists() or piece.stat().st_size < 200:
+                continue  # no audio in this stretch
+            body = {"model": model, "response_format": "verbose_json",
+                    "input_audio": {"data": base64.b64encode(piece.read_bytes()).decode(), "format": "mp3"}}
+            if language:
+                body["language"] = language
+            resp = httpx.post(f"{BASE}/audio/transcriptions", headers=_headers(), json=body, timeout=300)
+            if resp.status_code != 200:
+                return "Transcription failed, " + _err(resp) + (f" (cost so far ${cost:.4f})" if cost else "")
+            d = resp.json()
+            cost += float((d.get("usage") or {}).get("cost") or 0)
+            for seg in d.get("segments") or []:
+                text = (seg.get("text") or "").strip()
+                if float(seg.get("no_speech_prob") or 0) > 0.5 or float(seg.get("compression_ratio") or 0) > 2.4:
+                    continue  # whisper invents text on silence and music; drop what it itself doubts
+                if text:
+                    cues.append((start + float(seg["start"]), start + float(seg["end"]), text))
+                    spoken = True
+    if not spoken:
+        return f"No speech found, so no file was written. cost ${cost:.4f}"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text("".join(f"{i}\n{_srt_time(a)} --> {_srt_time(max(b, a + 0.2))}\n{t}\n\n"
+                            for i, (a, b, t) in enumerate(cues, 1)), encoding="utf-8")
+    return f"Wrote {dest} ({len(cues)} captions, {dur:.0f}s of audio, model {model}). cost ${cost:.4f}"
+
+
+@mcp.tool()
+def make_thumbnail(video_path: str, at_seconds: float | None = None, output_path: str | None = None) -> str:
+    """Save one frame of a video as a JPEG thumbnail with ffmpeg. Free (no API cost).
+    at_seconds defaults to the middle of the video. output_path defaults to the video's name + _thumb.jpg next to it.
+    An existing file is never overwritten. To pick the best frame, make a few at different times and view them."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return "ffmpeg not found on PATH"
+    src = _resolve_input(video_path)
+    if not src.is_file():
+        return f"Not found: {video_path}"
+    dur = _duration(src)
+    if dur is None:
+        return "Could not read the file's duration (is it a valid video file?)"
+    t = dur / 2 if at_seconds is None else float(at_seconds)
+    if t < 0 or t >= dur:
+        return f"at_seconds must be between 0 and {dur:.1f} (the video length)"
+    dest = Path(output_path).expanduser() if output_path else src.with_name(src.stem + "_thumb.jpg")
+    if not dest.is_absolute():
+        dest = PROJECT_DIR / dest
+    if dest.suffix.lower() not in (".jpg", ".jpeg", ".png"):
+        return "output_path must end in .jpg or .png"
+    if dest.exists():
+        return f"Refusing to overwrite existing {dest}; choose another output_path"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run([ffmpeg, "-y", "-ss", f"{t:.3f}", "-i", str(src), "-frames:v", "1", "-q:v", "2", str(dest)],
+                       capture_output=True, text=True)
+    if r.returncode != 0 or not dest.exists():
+        dest.unlink(missing_ok=True)
+        return "ffmpeg could not extract a frame: " + (r.stderr.strip().splitlines() or ["unknown error"])[-1]
+    return f"Wrote {dest} (frame at {t:.1f}s of {dur:.1f}s)."
+
+
 def _read_project_file(name: str) -> str:
     f = PROJECT_DIR / name
     return f.read_text(errors="replace") if f.is_file() else ""

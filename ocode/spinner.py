@@ -17,9 +17,10 @@ TOOL_VERBS = {
     "generate_video": ["Rendering video (can take minutes)", "Waiting for the video model"],
     "get_video_job": ["Checking the job", "Downloading the clip"],
     "podcast_audio": ["Recording the podcast", "Warming up the voices"],
+    "make_captions": ["Transcribing the speech", "Writing captions"], "make_thumbnail": ["Grabbing a frame"],
     "merge_videos": ["Stitching clips", "Running ffmpeg"],
     "run_command": ["Running the command", "Waiting for the command"], "edit_file": ["Applying the edit"], "write_file": ["Writing the file"],
-    "view_image": ["Looking at the image"], "read_file": ["Reading code"], "list_files": ["Looking around the folder"], "grep": ["Searching the code"],
+    "view_image": ["Looking at the image"], "read_document": ["Reading the document"], "read_file": ["Reading code"], "list_files": ["Looking around the folder"], "grep": ["Searching the code"],
 }
 
 

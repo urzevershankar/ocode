@@ -383,7 +383,7 @@ def main():
             charged = float(m.group(1)) if m else SMALL_CAP  # unknown cost: assume the cap
             budget.llm += charged
             refresh_key()
-            console.print(f"[magenta]search cost ${charged:.4f}[/magenta]")
+            console.print(f"[magenta]cost ${charged:.4f}[/magenta]")
         if t in ("write", "paid", "run") or c["name"].endswith("__get_video_job"):
             ledger.record(c["name"], result)  # remember files this call produced
         if images:
