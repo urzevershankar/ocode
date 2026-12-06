@@ -26,9 +26,9 @@ Use existing MCP servers plus a thin permission layer; do not hand-build editors
 - `/task` coding already picks the model (ranking + cost shown).
 - Pass: fix a small bug across two files; each change is shown before it is applied; tests run and pass.
 
-## Phase C: other tasks (pick later)
-- Image reading: built (`view_image`). Image generation for first frames (today done by hand with Gemini) is not.
-- Read PDFs and documents; summarize into notes.
-- Captions/subtitles for videos (ffmpeg + speech-to-text), thumbnails.
-- LLM-written summaries for context trimming (today it is a free mechanical digest).
-- Scheduled or repeated tasks.
+## Phase C: other tasks (built 2026-12-07, each tested through the real terminal)
+- Image reading: built (`view_image`). Image generation: built (`generate_image`, default google/gemini-2.5-flash-image, ~$0.039 measured vs $0.040 estimated, reference images, aspect ratio, estimate + y/N first).
+- Read PDFs and documents: built (`read_document`, .pdf via pypdf and .docx; no OCR, so scanned PDFs return a clear message). Summaries are written by asking the model, then `save_note`.
+- Captions: built (`make_captions`, openai/whisper-large-v3 through OpenRouter /audio/transcriptions, .srt, chunks of 10 min with correct offsets, drops segments Whisper itself doubts because it invents text on silence; ~$0.03/hour). Thumbnails: built (`make_thumbnail`, ffmpeg). Not built: burning captions into the picture, because this ffmpeg has no `subtitles` filter.
+- Summaries for context trimming: built (the chat model condenses dropped turns, cached, cost counted, falls back to the free digest; reasoning is switched off for that call because a reasoning model otherwise spends the whole token limit and returns nothing).
+- Scheduled tasks: built as `ocode --run` (unattended, every approval refused, default cap $0.25) plus a cron example; there is no scheduler inside ocode.

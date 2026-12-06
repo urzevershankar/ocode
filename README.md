@@ -2,7 +2,8 @@
 
 A terminal MCP client built around [OpenRouter](https://openrouter.ai): one API key,
 any model, and every paid action gated by cost. Started for AI video creation; it now also does web search,
-video download, story and podcast creation, and code reading and editing (each edit shown as a diff and approved by you).
+video download, story and podcast creation, captions, thumbnails, image generation, PDF reading, and code reading,
+editing and testing (each edit shown as a diff, each unusual command asked first).
 
 Run `ocode` in any folder. That folder is the project: videos, notes, history and settings all live there.
 
@@ -25,7 +26,12 @@ mkdir ~/my-project && cd ~/my-project && ocode
 | Turn a podcast script into an mp3 | ask; estimate first, one voice per speaker |
 | Read and search code in the folder | ask a code question (read tools, auto-approved) |
 | Show the model a picture (character reference, first frame) | `view_image` on a file in the folder: png, jpg, webp or gif, shrunk to 1024 px first. Needs a model that accepts images (the default qwen3.7-flash and Gemini Flash Lite do; ocode says so and suggests one if not). Chats never store the image itself |
-| Fix or write code in the folder | ask for the change; each edit is shown as a diff and needs y/N (Esc = no). Nothing outside the folder, no `.git`, secrets or `.ocode`. It cannot run code or tests yet |
+| Fix or write code in the folder | ask for the change; each edit is shown as a diff and needs y/N (Esc = no). Nothing outside the folder, no `.git`, secrets or `.ocode`. Test runners and read-only git commands run without asking; any other command shows itself and asks y/N (`run_command`: one plain command, no pipes or `&&`, runs in the folder, 2 min default timeout, API keys hidden from it) |
+| Read a PDF or Word file | `read_document` on a .pdf or .docx in the folder (read-only, auto-approved). Scanned PDFs without a text layer return nothing (no OCR). Ask for a summary and have it saved as a note |
+| Make subtitles for a video | `make_captions`: writes an .srt next to the video using Whisper on OpenRouter, about $0.03 per hour of audio, up to 40 minutes per call, cost reported. Cannot burn them into the picture (no subtitles filter in ffmpeg) |
+| Grab a thumbnail | `make_thumbnail`: one frame as jpg/png, middle of the video unless you say a time. Free; asks y/N because it writes a file |
+| Generate an image (for example a first frame) | `generate_image`: about 4 cents with the default Gemini image model, estimate and y/N first, optional reference images (up to 3) and aspect ratio such as 9:16 |
+| Run a prompt on a schedule | `ocode --run "prompt" --budget 0.25` runs once and exits with every approval refused; put it in cron or launchd (see HOW_TO_RUN_LOCALLY.md) |
 | Choose where videos are saved and the format | `/output` (default: this folder, mp4) |
 | Keep context between chats | `/memory`, `/remember`, `/forget` (decisions you approve) and `/files` (what tools created); both are shown to the model in every new chat |
 
@@ -65,8 +71,10 @@ Compared with general-purpose MCP clients, ocode is deliberately narrower and mo
 
 What ocode does **not** have (so you can choose the right tool):
 
-- Code changes and commands always need your approval: every edit shows a diff first; only a short list of read-only
-  commands (git status/diff/log, test runners, linters) run without asking. There is no sandbox beyond the project folder.
+- Code changes and commands need your approval: every edit shows a diff first; only a short list of read-only
+  commands (git status/diff/log, test runners, linters) run without asking. There is no sandbox beyond the project
+  folder, so a command you approve runs with your user's rights.
+- No OCR for scanned PDFs, no burned-in captions, no built-in scheduler (use cron/launchd with `--run`).
 - No subagents, plan mode, hooks or skills.
 - stdio MCP servers only: no HTTP/SSE remote servers and no OAuth sign-in.
 - Quality depends on the model you pick. The cheap default is weak at multi-file coding.
@@ -86,8 +94,8 @@ What ocode does **not** have (so you can choose the right tool):
 ```
 ocode/              the client (cli, MCP manager, permission gate, model picker, context trimming, sessions)
 servers/
-  media_server.py   video, search, download, podcast audio, notes, prompts (MCP server)
-  code_server.py    code tools: read, search, edit (MCP server)
+  media_server.py   video, image, captions, thumbnails, search, download, podcast audio, notes, prompts (MCP server)
+  code_server.py    code tools: read, search, edit, run commands, read PDF/docx (MCP server)
   requirements.txt
 examples/           mcp.example.json, PROJECT.example.md
 DESIGN.md           how it works and why

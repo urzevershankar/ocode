@@ -116,7 +116,20 @@ job, and `/jobs recover` should download it.
 | `context_tokens` | `24000` | prompt size above which old turns are condensed |
 | `favorite_models` | a short cheap/free list | shown in the `/model` picker |
 | `secrets_file` | `~/.ocode/secrets` | file holding `OPENROUTER_API_KEY=` |
-| `tool_tiers` | `{}` | override a tool's tier, e.g. `{"web_search": "write"}` |
+| `tool_tiers` | `{}` | override a tool's tier, e.g. `{"web_search": "write"}` (ignored by `--run`) |
+| `llm_summaries` | `true` | condense old turns with the chat model (a fraction of a cent) instead of the free mechanical digest; falls back to the digest if the call fails |
+
+## Scheduled (unattended) runs
+
+`ocode --run "prompt" [--budget 0.25] [--project DIR]` runs one prompt and exits. Nobody can answer a question, so every
+approval is refused: paid tools, edits and commands that are not on the safe list do not run; reading, searching and
+web search do. The session is saved like any other (see `/sessions`). Example crontab line (weekdays 08:00):
+
+```
+0 8 * * 1-5  cd ~/my-project && ~/ocode/.venv/bin/ocode --run "Search the web for today's news on X and save a summary with save_note" --budget 0.10 >> .ocode/cron.log 2>&1
+```
+
+Cron has a minimal PATH, so use full paths and make sure the key file is readable (`secrets_file` in the config).
 
 Per-project output settings (folder and format) are stored in `<project>/.ocode/output.json`; use `/output`.
 
