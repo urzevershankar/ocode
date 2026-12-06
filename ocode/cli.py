@@ -377,7 +377,7 @@ def main():
             charged = float(m.group(1)) if m else (est or 0.0)
             budget.video += charged
             refresh_key()
-            console.print(f"[magenta]{'audio' if 'podcast' in c['name'] else 'video'} cost ${charged:.4f}[/magenta]")
+            console.print(f"[magenta]{'audio' if 'podcast' in c['name'] else 'image' if 'image' in c['name'] else 'video'} cost ${charged:.4f}[/magenta]")
         if t == "small":
             m = re.search(r"cost \$([0-9.]+)", result)
             charged = float(m.group(1)) if m else SMALL_CAP  # unknown cost: assume the cap

@@ -847,6 +847,92 @@ def make_thumbnail(video_path: str, at_seconds: float | None = None, output_path
     return f"Wrote {dest} (frame at {t:.1f}s of {dur:.1f}s)."
 
 
+IMAGE_DEFAULT = "google/gemini-2.5-flash-image"
+IMAGE_TOKENS = 1300          # typical output tokens for one image on Gemini image models
+_IMG_PRICES: dict[str, dict] = {}
+
+
+def _image_pricing(model: str) -> dict | None:
+    if not _IMG_PRICES:
+        try:
+            r = httpx.get(f"{BASE}/models", headers=_headers(), params={"output_modalities": "image"}, timeout=30)
+            for m in r.json().get("data", []):
+                _IMG_PRICES[m["id"]] = m.get("pricing") or {}
+        except Exception:
+            return None
+    return _IMG_PRICES.get(model)
+
+
+def _image_estimate(model: str) -> float | None:
+    pr = _image_pricing(model)
+    if not pr or not pr.get("image_output"):
+        return None
+    return IMAGE_TOKENS * float(pr["image_output"]) + 400 * float(pr.get("completion") or 0) + 500 * float(pr.get("prompt") or 0)
+
+
+@mcp.tool()
+def estimate_image(model: str = IMAGE_DEFAULT) -> str:
+    """Free: estimate the cost of one generate_image call for a model (a typical image, not an exact price)."""
+    est = _image_estimate(model)
+    return (f"One image with {model}. " + (f"cost ${est:.4f} (estimate)" if est is not None
+            else "cost unknown (not an image model, or pricing unavailable)"))
+
+
+@mcp.tool()
+def generate_image(prompt: str, output_path: str | None = None, model: str = IMAGE_DEFAULT,
+                   reference_images: list[str] | None = None, aspect_ratio: str | None = None) -> str:
+    """Generate one image from a text prompt and save it. PAID: roughly 4 cents with the default model; the user
+    approves each call after seeing the estimate. Typical use: a first frame for a video shot.
+    reference_images = up to 3 existing image files (relative to the project folder) to keep a character or style
+    consistent; the model sees them. aspect_ratio e.g. '16:9', '9:16', '1:1' (default: model decides).
+    output_path: file name or path (.png); relative paths are under the project folder; the default is the
+    configured output folder. An existing file is never overwritten."""
+    refs = []
+    for r in (reference_images or [])[:3]:
+        rp = _resolve_input(r)
+        if not rp.is_file() or rp.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+            return f"Reference image not found or not png/jpg/webp: {r}"
+        if rp.stat().st_size > 8_000_000:
+            return f"Reference image over 8 MB: {r}"
+        mime = mimetypes.guess_type(rp.name)[0] or "image/png"
+        refs.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64," + base64.b64encode(rp.read_bytes()).decode()}})
+    if output_path:
+        dest = Path(output_path).expanduser()
+        if not dest.is_absolute():
+            dest = PROJECT_DIR / dest
+    else:
+        slug = re.sub(r"[^a-z0-9]+", "-", prompt.lower())[:40].strip("-") or "image"
+        dest = _out_dir() / f"{datetime.now():%Y%m%d-%H%M%S}-{slug}.png"
+    if dest.exists():
+        return f"Refusing to overwrite existing {dest}; choose another output_path"
+    body = {"model": model, "modalities": ["image", "text"],
+            "messages": [{"role": "user", "content": ([{"type": "text", "text": prompt}] + refs) if refs else prompt}]}
+    if aspect_ratio:
+        body["image_config"] = {"aspect_ratio": aspect_ratio}
+    resp = httpx.post(f"{BASE}/chat/completions", headers=_headers(), json=body, timeout=300)
+    if resp.status_code != 200:
+        return "Image generation failed, " + _err(resp)
+    d = resp.json()
+    cost = (d.get("usage") or {}).get("cost")
+    cost_txt = f"cost ${float(cost):.4f}" if cost is not None else "cost unknown"
+    try:
+        msg = d["choices"][0]["message"]
+        url = msg["images"][0]["image_url"]["url"]
+        header, b64 = url.split(",", 1)
+        data = base64.b64decode(b64)
+    except (KeyError, IndexError, ValueError, TypeError):
+        why = (d.get("choices") or [{}])[0].get("message", {}).get("content") or "no image in the response"
+        return f"No image returned (the model said: {str(why)[:300]}). {cost_txt}"
+    ext = {"image/jpeg": ".jpg", "image/webp": ".webp"}.get(header.split(";")[0].split(":")[-1], ".png")
+    if dest.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp") or dest.suffix.lower() != ext:
+        dest = dest.with_suffix(ext)
+        if dest.exists():
+            return f"Refusing to overwrite existing {dest}; choose another output_path. {cost_txt}"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    return f"Wrote {dest} ({len(data) // 1024} KB, model {model}). {cost_txt}"
+
+
 def _read_project_file(name: str) -> str:
     f = PROJECT_DIR / name
     return f.read_text(errors="replace") if f.is_file() else ""
