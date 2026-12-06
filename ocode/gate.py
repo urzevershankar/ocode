@@ -1,13 +1,45 @@
 """Permission tiers, video cost estimation and session budget."""
+import shlex
 
 AUTO_TOOLS = {"list_video_models", "get_video_job", "read_shots", "read_note", "get_output_settings",
               "list_video_jobs", "estimate_podcast_audio", "read_file", "list_files", "grep", "view_image"}  # read-only code tools
 EDIT_TOOLS = {"edit_file", "write_file"}  # code changes: diff shown, always asks (even with /allow writes)
+# run_command: (program, subcommand or None) pairs that run without asking. No shell is ever used, and the
+# subcommand must be the first argument, so `git -c x=y status` or `git push` fall through to "ask".
+SAFE_COMMANDS = {
+    ("git", "status"), ("git", "diff"), ("git", "log"), ("git", "show"), ("git", "blame"),
+    ("pytest", None), ("python", "-m pytest"), ("python3", "-m pytest"),
+    ("ruff", "check"), ("flake8", None), ("mypy", None), ("npm", "test"), ("go", "test"), ("cargo", "test"),
+    ("ls", None), ("pwd", None), ("wc", None),
+}
+UNSAFE_FLAGS = ("--output", "-o", "--fix", "--ext-diff", "--textconv", "--write", "--unsafe-fixes", "-fix",
+                "--exec", "--open-files-in-pager", "-O")  # flags that write files or run other programs
 PAID_TOOLS = {"generate_video", "podcast_audio"}
 PAID_ESTIMATORS = {"podcast_audio": "estimate_podcast_audio"}  # free server tool that prices a call
 SMALL_TOOLS = {"web_search"}  # a few cents: auto-run under SMALL_CAP, always counted in the budget
 SMALL_CAP = 0.02
 VIDEO_DEFAULTS = {"model": "heygen/heygen-video-1", "duration": 10, "resolution": "480p"}
+
+
+def command_verdict(command: str) -> str:
+    """'auto' if the command is on the allowlist, otherwise 'ask'. Anything with shell syntax is 'ask' too (the
+    server refuses it anyway). Never raises."""
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return "ask"
+    if not argv or any(ch in command for ch in "|&;<>`$(){}*?~\n"):
+        return "ask"
+    if any(a == f or a.startswith(f + "=") for a in argv[1:] for f in UNSAFE_FLAGS):
+        return "ask"
+    prog = argv[0]
+    if (prog, None) in SAFE_COMMANDS:
+        return "auto"
+    if len(argv) > 1 and (prog, argv[1]) in SAFE_COMMANDS:
+        return "auto"
+    if len(argv) > 2 and (prog, f"{argv[1]} {argv[2]}") in SAFE_COMMANDS:
+        return "auto"
+    return "ask"
 
 
 def tier(ns_name: str, overrides: dict | None = None) -> str:
@@ -19,6 +51,8 @@ def tier(ns_name: str, overrides: dict | None = None) -> str:
         return "auto"
     if short in EDIT_TOOLS:
         return "edit"
+    if short == "run_command":
+        return "run"
     if short in PAID_TOOLS:
         return "paid"
     if short in SMALL_TOOLS:

@@ -65,8 +65,8 @@ Compared with general-purpose MCP clients, ocode is deliberately narrower and mo
 
 What ocode does **not** have (so you can choose the right tool):
 
-- Code editing and a command runner are not built yet (Phase B2/B3 in [PHASES.md](PHASES.md)). Today it can read
-  and search code, not change it.
+- Code changes and commands always need your approval: every edit shows a diff first; only a short list of read-only
+  commands (git status/diff/log, test runners, linters) run without asking. There is no sandbox beyond the project folder.
 - No subagents, plan mode, hooks or skills.
 - stdio MCP servers only: no HTTP/SSE remote servers and no OAuth sign-in.
 - Quality depends on the model you pick. The cheap default is weak at multi-file coding.

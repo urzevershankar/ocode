@@ -15,7 +15,7 @@ from rich.syntax import Syntax
 from .ctx import build_view, est_tokens, strip_images
 from .config import load_api_key, load_config
 from .keys import GoBack, ask, esc_clears_line, pick as pick_one, yn
-from .gate import PAID_ESTIMATORS, SMALL_CAP, Budget, estimate_video_cost, tier
+from .gate import PAID_ESTIMATORS, SMALL_CAP, Budget, command_verdict, estimate_video_cost, tier
 from .fallback import free_candidates, is_content_block, other_provider_models, stream_with_fallback
 from .mcp_manager import MCPManager
 from .memory import Ledger, Memory
@@ -55,8 +55,8 @@ def system_prompt(project: Path, project_md: str | None = None, memory_text: str
             "it only works if the current model accepts images, and you cannot see images any other way. "
             "To change code, read the file first, then use edit_file (exact old_text copied from the file, without line numbers) "
             "for small changes, or write_file for new files. Make the smallest change that fixes the problem; the user sees each "
-            "diff and approves it, and if they deny one, ask what they want instead of retrying. You cannot run code or tests; "
-            "say which command the user should run to check. "
+            "diff and approves it, and if they deny one, ask what they want instead of retrying. To check your work, run tests or linters with run_command "
+            "(one plain command, no pipes or &&); safe read-only commands run at once, others ask the user, and a denied one must not be retried. "
             "Videos are saved in the folder ocode was started in, as mp4, by default; do not ask about this. "
             "Only if the user asks to store videos elsewhere or in another format: ask where (folder) and which format "
             "(mp4, mov, mkv, webm), repeat their answers back, and after they confirm call set_output_settings.")
@@ -349,6 +349,12 @@ def main():
             console.print(Syntax(dry[5:].strip("\n"), "diff", theme="ansi_dark", word_wrap=True))
             if not yn("  Apply this change? [y/N] "):
                 return "[denied by user; the file was not changed. Ask what they want instead of retrying the same edit]"
+        elif t == "run":
+            cmd = str(args.get("command", ""))
+            if command_verdict(cmd) == "ask":
+                console.print(f"  [bold]$ {cmd}[/bold]  [dim](not on the safe list; runs in the project folder)[/dim]")
+                if not yn("  Run this command? [y/N] "):
+                    return "[denied by user; the command was not run. Ask what they want instead of retrying it]"
         elif t == "write" and not allow_writes:
             if not yn("  This tool may change files. Run? [y/N] "):
                 return "[denied by user]"
@@ -378,7 +384,7 @@ def main():
             budget.llm += charged
             refresh_key()
             console.print(f"[magenta]search cost ${charged:.4f}[/magenta]")
-        if t in ("write", "paid") or c["name"].endswith("__get_video_job"):
+        if t in ("write", "paid", "run") or c["name"].endswith("__get_video_job"):
             ledger.record(c["name"], result)  # remember files this call produced
         if images:
             if or_.sees_images(model):

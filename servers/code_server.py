@@ -2,6 +2,8 @@
 Edit tools support dry_run=True so the client can show a diff and ask before anything is written."""
 import difflib
 import os
+import shlex
+import subprocess
 import tempfile
 import re
 from pathlib import Path
@@ -234,6 +236,41 @@ def write_file(path: str, content: str, dry_run: bool = False) -> str:
         return head + _diff(rel, old, content)
     _save(p, content)
     return f"{'Replaced' if old else 'Wrote'} {rel} ({len(content.splitlines())} lines)."
+
+
+SHELL_CHARS = set("|&;<>`$(){}*?~\n")
+SECRET_ENV = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL", re.I)
+MAX_OUT = 20_000
+
+
+@mcp.tool()
+def run_command(command: str, timeout: int = 120) -> str:
+    """Run ONE command in the project folder and return its exit code and output. No shell: pipes, &&, ;, redirects,
+    wildcards and $VARS are not supported, so run one plain command per call (e.g. `python -m pytest -q`, `git status`).
+    Safe read-only commands (git status/diff/log, test runners, linters) run at once; anything else asks the user first.
+    timeout is in seconds (max 600). Output is capped."""
+    if any(ch in SHELL_CHARS for ch in command):
+        return "Refused: no shell syntax (pipes, &&, ;, redirects, wildcards, $VARS). Run one plain command per call."
+    try:
+        argv = shlex.split(command)
+    except ValueError as e:
+        return f"Refused: cannot parse the command ({e})"
+    if not argv:
+        return "Refused: empty command"
+    if argv[0] in ("sudo", "su", "doas"):
+        return "Refused: privileged commands are not allowed"
+    env = {k: v for k, v in os.environ.items() if not SECRET_ENV.search(k)}  # never hand API keys to a command
+    try:
+        r = subprocess.run(argv, cwd=ROOT, env=env, capture_output=True, text=True, errors="replace",
+                           stdin=subprocess.DEVNULL, timeout=max(1, min(int(timeout), 600)))
+    except FileNotFoundError:
+        return f"Command not found: {argv[0]}"
+    except subprocess.TimeoutExpired:
+        return f"Timed out after {timeout}s and was stopped."
+    out = (r.stdout or "") + (("\n[stderr]\n" + r.stderr) if r.stderr else "")
+    if len(out) > MAX_OUT:
+        out = out[:MAX_OUT // 2] + f"\n... [{len(out) - MAX_OUT} characters cut] ...\n" + out[-MAX_OUT // 2:]
+    return f"exit code {r.returncode}\n{out}".rstrip()
 
 
 if __name__ == "__main__":

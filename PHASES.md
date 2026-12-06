@@ -18,11 +18,11 @@ meet its pass/fail line before the next starts.
 | A5 Test + commit (done) | Free paths tested by driving the terminal; paid paths run once with approval. | All of the above, then one commit. |
 
 ## Phase B: coding tools
-Steps: B1 read-only tools (built) -> B2 `edit_file`/`write_file` with diff + y/N (built 2026-12-06: server `dry_run` returns a diff, client shows it and asks; always asks even with `/allow writes`; refuses outside the folder, symlinks out, `.git`, secrets, `.ocode`, binaries, >1 MB; atomic writes) -> B3 allowlisted run_command (not built).
+Steps: B1 read-only tools (built) -> B2 `edit_file`/`write_file` with diff + y/N (built 2026-12-06: server `dry_run` returns a diff, client shows it and asks; always asks even with `/allow writes`; refuses outside the folder, symlinks out, `.git`, secrets, `.ocode`, binaries, >1 MB; atomic writes) -> B3 `run_command` (built 2026-12-06: one plain command, no shell; allowlisted read-only commands such as git status/diff/log, pytest, ruff check run at once, everything else shows the command and asks y/N each time; refuses pipes, `&&`, redirects, wildcards, sudo; runs in the project folder with a timeout, capped output, and API keys removed from its environment). Tested by driving the terminal: model fixed a 2-file bug, pytest ran unprompted and passed; `touch` asked, approved one, denied one.
 Use existing MCP servers plus a thin permission layer; do not hand-build editors.
 - Filesystem server limited to the launch folder: read, search, edit.
 - Every write shows a diff and asks y/N. Never outside the folder, never `.git` or secrets files.
-- Shell via an allowlist (git status/diff/log, test runner, linters); anything else asks each time.
+- Shell (no shell syntax) via an allowlist (git status/diff/log, test runner, linters); anything else asks each time.
 - `/task` coding already picks the model (ranking + cost shown).
 - Pass: fix a small bug across two files; each change is shown before it is applied; tests run and pass.
 
