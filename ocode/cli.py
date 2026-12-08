@@ -20,7 +20,7 @@ from .fallback import free_candidates, is_content_block, other_provider_models, 
 from .mcp_manager import MCPManager
 from .memory import Ledger, Memory
 from .openrouter import OpenRouter
-from .serverui import ServerRequests
+from .serverui import ServerRequests, clean
 from .sessions import SessionStore
 from .spinner import TOOL_VERBS, Busy
 from .tasks import TASKS, candidates, describe, looks_like_coding
@@ -28,7 +28,6 @@ from .trust import load_project
 
 console = Console()
 busy = Busy(console)
-MAX_STEPS = 8
 HELP = """/task         say what you are doing; pick a model for it with prices + OpenRouter ranking
 /model        pick a model (arrows+Enter); /model <id> sets directly
 /model <id>   switch model       /models [text]  search models (free = :free)
@@ -38,7 +37,7 @@ HELP = """/task         say what you are doing; pick a model for it with prices 
 /mcp reconnect [name]  restart server connections
 /jobs [all|recover]   video jobs from the journal; recover = finish pending ones (free)
 /output       choose where videos are saved + format (questions); default = this folder, mp4
-/memory       show project memory (decisions saved across chats); /remember <text>  /forget <n>
+/memory       show project memory (decisions saved across chats); /memory review; /remember <text>  /forget <n>
 /files        files tools created in this folder (the model sees them in every chat)
 /resources    list server resources  /prompts   list server prompts
 /prompt <name> [k=v ...]   run a server prompt    /context   prompt size vs limit
@@ -171,6 +170,18 @@ def main():
 
     ctx_uri = next((u for _, u, _, _ in mcp.resources if u.endswith("://context")), None)
     memory, ledger = Memory(project), Ledger(project)
+
+    def confirm_memory(facts: list[str]) -> bool:
+        console.print("[yellow]This folder has a memory file that ocode did not write here, or that changed since. Its lines "
+                      "would be given to the model as facts you approved.[/yellow]")
+        for f in facts:
+            console.print(clean(f"- {f}"), markup=False, highlight=False)
+        ok = yn("  Use this memory? [y/N] ")
+        if not ok:
+            console.print("[dim]memory ignored; /memory review to look again[/dim]")
+        return ok
+
+    memory.review(confirm_memory)
     project_md = mcp.read_resource(ctx_uri) if ctx_uri else None
     sysmsg = {"role": "system", "content": system_prompt(project, project_md, memory.prompt_text(), ledger.prompt_text())}
 
@@ -568,6 +579,9 @@ def main():
                             break
                 else:
                     console.print(mcp.call(jt, {"pending_only": arg != "all"}), markup=False, highlight=False)
+            elif cmd == "/memory" and (arg == "review" or memory.blocked()):
+                if memory.review(confirm_memory):
+                    console.print("memory is approved and in use")
             elif cmd == "/memory":
                 facts = memory.facts()
                 for i, f in enumerate(facts, 1):
@@ -680,7 +694,11 @@ def main():
         messages.append({"role": "user", "content": text})
         mark = len(messages) - 1
         try:
-            for _ in range(MAX_STEPS):
+            max_steps = int(cfg["max_steps"])
+            for _ in range(max_steps):
+                if budget.remaining <= 0:
+                    console.print("[red]session budget exhausted; stopped. Raise it with /budget N, then type \"continue\".[/red]")
+                    break
                 reply, calls = "", []
                 def on_switch(failed, nxt, err):
                     busy.stop()
@@ -724,7 +742,7 @@ def main():
                         {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}} for mime, data in pending_images]})
                     pending_images.clear()
             else:
-                console.print(f"[yellow]Stopped after {MAX_STEPS} steps; the task may be unfinished. "
+                console.print(f"[yellow]Stopped after {max_steps} steps; the task may be unfinished. "
                               "Type \"continue\" to carry on.[/yellow]")
         except KeyboardInterrupt:
             busy.stop()

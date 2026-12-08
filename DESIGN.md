@@ -16,7 +16,7 @@ cd ~/any-folder && ocode
         │
  Terminal UI (prompt_toolkit + rich): streaming text, slash commands, status bar, arrow-key pickers
         │
- Agent loop (cli.py): user message ─► model ─► tool calls ─► results ─► model ... (max 8 steps per message)
+ Agent loop (cli.py): user message ─► model ─► tool calls ─► results ─► model ... (max 25 steps per message)
         │                       │
  Context trimming (ctx.py)   Permission gate + budget (gate.py)
         │                       │
@@ -85,7 +85,7 @@ client adds this session's spend on top of what OpenRouter has posted.
 The same loop serves every task; coding differs only in which tools the model picks. The system prompt tells it to
 explore (`list_files`, `grep`, `read_file`) before answering, make the smallest edit, and check it with `run_command`.
 A refused or denied call is returned to the model as text, so it can correct itself or ask you. One user message gets at
-most 8 model steps (`MAX_STEPS`); ocode then says it stopped, and "continue" resumes.
+most `max_steps` model steps (default 25), with the budget checked before each; "continue" resumes.
 
 ## MCP features (`mcp_manager.py`, `serverui.py`)
 
@@ -187,6 +187,8 @@ A new chat starts empty unless you use `--resume`, so two small stores carry wha
   `/remember <text>` saves without a prompt; `/memory` and `/forget <n>` manage it. Limits: 300 characters per fact,
   2,000 in total, no duplicates, and anything that looks like a key or password is refused because memory is sent to the
   model on every turn. Saved text is only ever what you approved, which also limits prompt injection from web pages.
+  ocode records a hash of what it wrote in `~/.ocode/trusted.json`; a file that does not match (downloaded with the folder,
+  edited by hand, changed by a command) is ignored until you review it (`/memory review`).
 
 ## Files the client writes (all under `<launch folder>/.ocode/`, git-ignored)
 

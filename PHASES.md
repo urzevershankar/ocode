@@ -35,7 +35,9 @@ unprompted and passed; `touch` asked, one approved and one denied.
 ## Hardening (built, covered by `pytest`)
 - A folder's own `.ocode` settings need approval before use.
 - Test runners and linters ask once per session.
-- A notice is printed when a message hits the 8-step limit.
+- Up to 25 steps per message (configurable), budget checked before each, with a notice at the limit.
+- A memory file ocode did not write is reviewed before use.
+- GitHub Actions runs the tests on every push (macOS).
 - Offline tests in `tests/`.
 
 ## MCP completeness (built, covered by `pytest`)

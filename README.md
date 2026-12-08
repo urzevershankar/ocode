@@ -1,5 +1,7 @@
 # ocode
 
+[![tests](https://github.com/urzevershankar/ocode/actions/workflows/test.yml/badge.svg)](https://github.com/urzevershankar/ocode/actions/workflows/test.yml)
+
 A terminal coding assistant that also creates media, built around [OpenRouter](https://openrouter.ai): one API key,
 any model, and paid actions are gated by cost.
 
@@ -43,7 +45,8 @@ Know before using it on code:
   writes files or reads arbitrary ones.
 - **These rules are not a sandbox.** Once allowed, test runners and linters execute the project's own code, and git
   history can contain secrets that were committed. Do not run ocode on code you do not trust.
-- One message allows at most 8 model steps. ocode says when it stops there; type "continue".
+- One message allows up to 25 model steps (`max_steps` in the config), and stops early if the session budget runs out.
+  Type "continue" to carry on.
 - The cheap default model is weak at multi-file changes; pick a stronger one with `/task`.
 
 ## What you can do
@@ -139,6 +142,7 @@ What ocode does **not** have (so you can choose the right tool):
   `run_command` is not confined this way.
 - A folder's own `.ocode/mcp.json` and `.ocode/config.json` are shown to you and used only after you approve them.
   Approval is remembered until either file changes.
+- A memory file that ocode did not write on this machine, or that changed since, is shown to you before it is used.
 
 ## Layout
 

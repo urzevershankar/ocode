@@ -8,6 +8,7 @@ DEFAULTS = {
     "secrets_file": str(DEFAULT_SECRETS),
     "default_model": "qwen/qwen3.7-flash",
     "budget_usd": 5.0,
+    "max_steps": 25,  # model calls per message; the budget is checked before each one
     "favorite_models": [
         "qwen/qwen3.7-flash",
         "google/gemini-2.5-flash-lite",

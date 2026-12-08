@@ -135,6 +135,7 @@ job, and `/jobs recover` should download it.
 |---|---|---|
 | `default_model` | `qwen/qwen3.7-flash` | model used until you change it |
 | `budget_usd` | `5.0` | session spending cap (change live with `/budget N`) |
+| `max_steps` | `25` | model calls allowed for one message |
 | `context_tokens` | `24000` | prompt size above which old turns are condensed |
 | `favorite_models` | a short cheap/free list | shown in the `/model` picker |
 | `secrets_file` | `~/.ocode/secrets` | file holding `OPENROUTER_API_KEY=` |
