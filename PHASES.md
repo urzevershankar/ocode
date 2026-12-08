@@ -1,6 +1,6 @@
 # ocode phases
 
-ocode is a general MCP client tied to OpenRouter (one key, one balance). Each phase must compile, run and
+ocode is a terminal coding and media assistant: a general MCP client tied to OpenRouter (one key, one balance). Each phase must compile, run and
 meet its pass/fail line before the next starts.
 
 ## Done

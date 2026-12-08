@@ -1,7 +1,7 @@
 [project]
 name = "ocode"
 version = "0.1.0"
-description = "Terminal MCP client for OpenRouter with cost-gated tools: coding, video, search, download, podcast"
+description = "Terminal coding assistant for OpenRouter that also does video, podcast, story, search and download, with cost-gated tools"
 readme = "README.md"
 license = {text = "MIT"}
 authors = [{name = "Shankar Muthu"}]

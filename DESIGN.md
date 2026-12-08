@@ -1,5 +1,7 @@
 # ocode design
 
+ocode is a terminal coding assistant that also does video, podcast, story, image, download, search and document work.
+
 Status: Phases A (content and web), B (coding: read, edit, run) and C (documents, captions, thumbnails, images,
 summaries, unattended runs) are built. See [PHASES.md](PHASES.md) for details and [README.md](README.md) for the overview.
 

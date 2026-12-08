@@ -1,5 +1,7 @@
 # How to run ocode locally
 
+ocode is a terminal coding assistant that also does video, podcast, story and download work.
+
 Tested on macOS with zsh only. Linux and Windows are untested.
 
 ## 1. Prerequisites

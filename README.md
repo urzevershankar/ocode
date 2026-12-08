@@ -1,10 +1,18 @@
 # ocode
 
-A terminal MCP client built around [OpenRouter](https://openrouter.ai): one API key, any model, and every paid action
-gated by cost. It does two kinds of work from the same prompt:
+A terminal coding assistant that also creates media, built around [OpenRouter](https://openrouter.ai): one API key,
+any model, and paid actions are gated by cost.
 
-- **Coding:** read and search a codebase, edit files (each change shown as a diff first), run tests and commands.
-- **Media and research:** video, images, captions, thumbnails, podcast audio, stories, web search, downloads, PDFs.
+| Feature | What it does |
+|---|---|
+| **Coding** | reads and searches your code, edits with a diff you approve, runs tests |
+| **Video** | generates clips from prompts, merges them, makes captions and thumbnails |
+| **Podcast** | writes a two-host script and turns it into an mp3 |
+| **Story** | outlines a story and writes it chapter by chapter |
+| **Images** | generates pictures, and shows your own to models that can see them |
+| **Download** | saves a video and its subtitles from a URL you have the right to use |
+| **Web search** | answers with sources |
+| **Documents** | reads PDF and Word files |
 
 Run `ocode` in any folder. That folder is the project: videos, notes, history and settings all live there.
 
