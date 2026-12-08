@@ -38,6 +38,10 @@ unprompted and passed; `touch` asked, one approved and one denied.
 - A notice is printed when a message hits the 8-step limit.
 - Offline tests in `tests/`.
 
+## MCP completeness (built, covered by `pytest`)
+Paged lists, non-text results, same-named prompts, Streamable HTTP, progress, cancel, reconnect, list changes, roots,
+elicitation and sampling. Other servers' tools always ask. Not built: OAuth.
+
 ## Phase C: other tasks (built 2026-12-07, each tested through the real terminal)
 - Image reading: built (`view_image`). Image generation: built (`generate_image`, default google/gemini-2.5-flash-image, ~$0.039 measured vs $0.040 estimated, reference images, aspect ratio, estimate + y/N first).
 - Read PDFs and documents: built (`read_document`, .pdf via pypdf and .docx; no OCR, so scanned PDFs return a clear message). Summaries are written by asking the model, then `save_note`.

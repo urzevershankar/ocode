@@ -20,6 +20,7 @@ from .fallback import free_candidates, is_content_block, other_provider_models, 
 from .mcp_manager import MCPManager
 from .memory import Ledger, Memory
 from .openrouter import OpenRouter
+from .serverui import ServerRequests
 from .sessions import SessionStore
 from .spinner import TOOL_VERBS, Busy
 from .tasks import TASKS, candidates, describe, looks_like_coding
@@ -34,6 +35,7 @@ HELP = """/task         say what you are doing; pick a model for it with prices 
 /budget [N]   show/set session cap   /cost          spend breakdown
 /allow writes toggle write-tool auto-approve        /mcp   list tools + tiers
 /sessions     list saved chats       /resume [id]  continue a saved chat (latest if no id)
+/mcp reconnect [name]  restart server connections
 /jobs [all|recover]   video jobs from the journal; recover = finish pending ones (free)
 /output       choose where videos are saved + format (questions); default = this folder, mp4
 /memory       show project memory (decisions saved across chats); /remember <text>  /forget <n>
@@ -144,19 +146,29 @@ def main():
 
     mcp = MCPManager()
     servers = MCPManager.load_servers(project_servers)
+    requests = ServerRequests(console, busy, yn, budget, or_, lambda: model, lambda m: price_tag(m), headless)
+    mcp.on_progress, mcp.on_sampling, mcp.on_elicit = requests.progress, requests.sampling, requests.elicit
     mcp.start(servers, project / ".ocode" / "mcp.log", project)
-    tools = mcp.openai_tools()
-    if mcp.resources:
+    tools: list[dict] = []
+
+    def build_tools():
+        """Server tools plus ocode's own two. Changed in place so every caller sees the new list."""
+        tools[:] = mcp.openai_tools()
+        if mcp.resources:
+            tools.append({"type": "function", "function": {
+                "name": "ocode__read_resource",
+                "description": "Read an MCP server resource by URI. Available: " + "; ".join(
+                    f"{u} ({n})" for _, u, n, _ in mcp.resources),
+                "parameters": {"type": "object", "properties": {"uri": {"type": "string"}}, "required": ["uri"]}}})
         tools.append({"type": "function", "function": {
-            "name": "ocode__read_resource",
-            "description": "Read an MCP server resource by URI. Available: " + "; ".join(
-                f"{u} ({n})" for _, u, n, _ in mcp.resources),
-            "parameters": {"type": "object", "properties": {"uri": {"type": "string"}}, "required": ["uri"]}}})
-    tools.append({"type": "function", "function": {
-        "name": "ocode__remember",
-        "description": "Propose saving one durable fact or decision to this project's memory so future chats know it. "
-                       "The user must approve. One short line, no secrets.",
-        "parameters": {"type": "object", "properties": {"fact": {"type": "string"}}, "required": ["fact"]}}})
+            "name": "ocode__remember",
+            "description": "Propose saving one durable fact or decision to this project's memory so future chats know it. "
+                           "The user must approve. One short line, no secrets.",
+            "parameters": {"type": "object", "properties": {"fact": {"type": "string"}}, "required": ["fact"]}}})
+
+    build_tools()
+    mcp.refresh_if_changed()  # startup listing is already in the list
+
     ctx_uri = next((u for _, u, _, _ in mcp.resources if u.endswith("://context")), None)
     memory, ledger = Memory(project), Ledger(project)
     project_md = mcp.read_resource(ctx_uri) if ctx_uri else None
@@ -165,6 +177,8 @@ def main():
     def refresh_sys():
         """Rebuilt before every model call so new memory and new files show up immediately."""
         nonlocal sys_tokens
+        if mcp.refresh_if_changed():
+            build_tools()
         sysmsg["content"] = system_prompt(project, project_md, memory.prompt_text(), ledger.prompt_text())
         sys_tokens = est_tokens([sysmsg]) + len(json.dumps(tools)) // 4
 
@@ -343,7 +357,7 @@ def main():
         if c["name"] not in mcp.tools:
             return "[error] unknown tool"
         console.print(f"[yellow]→ {c['name']}[/yellow] {json.dumps(args)[:300]}")
-        t = tier(c["name"], overrides)
+        t = tier(c["name"], overrides, mcp.builtin(c["name"]))
         est = None
         if t == "paid":
             short = c["name"].split("__", 1)[-1]
@@ -392,7 +406,7 @@ def main():
                 return "[denied by user]"
         busy.start(TOOL_VERBS.get(c["name"].split("__", 1)[-1]))
         try:
-            result, images = mcp.call_rich(c["name"], args)
+            result, images = mcp.call_rich(c["name"], args, cancel=t != "paid")
         except KeyboardInterrupt:
             busy.stop()
             if t == "paid":
@@ -524,9 +538,15 @@ def main():
             elif cmd == "/allow" and arg == "writes":
                 allow_writes = not allow_writes
                 console.print(f"write tools auto-approve: {allow_writes}")
+            elif cmd == "/mcp" and arg.split()[:1] == ["reconnect"]:
+                names = mcp.reconnect(arg.split()[1] if len(arg.split()) > 1 else None)
+                for n in names:
+                    console.print(f"{n}: " + (f"[red]{mcp.errors[n]}[/red]" if n in mcp.errors else "[green]connected[/green]"))
+                if not names:
+                    console.print("[red]no server by that name[/red]")
             elif cmd == "/mcp":
                 for ns in mcp.tools:
-                    console.print(f"{ns}  [dim]{tier(ns, overrides)}[/dim]")
+                    console.print(f"{ns}  [dim]{tier(ns, overrides, mcp.builtin(ns))}[/dim]")
                 for n, e in mcp.errors.items():
                     console.print(f"[red]{n}: {e}[/red]")
             elif cmd == "/jobs":

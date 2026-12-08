@@ -1,9 +1,10 @@
 """ocode code server: read and edit code, confined to the project folder (OCODE_PROJECT_DIR, else cwd).
 Edit tools support dry_run=True so the client can show a diff and ask before anything is written."""
+import asyncio
 import difflib
 import os
 import shlex
-import subprocess
+import signal
 import tempfile
 import re
 from pathlib import Path
@@ -299,7 +300,7 @@ MAX_OUT = 20_000
 
 
 @mcp.tool()
-def run_command(command: str, timeout: int = 120) -> str:
+async def run_command(command: str, timeout: int = 120) -> str:
     """Run ONE command in the project folder and return its exit code and output. No shell: pipes, &&, ;, redirects,
     wildcards and $VARS are not supported, so run one plain command per call (e.g. `python -m pytest -q`, `git status`).
     Safe read-only commands (git status/diff/log, test runners, linters) run at once; anything else asks the user first.
@@ -316,16 +317,26 @@ def run_command(command: str, timeout: int = 120) -> str:
         return "Refused: privileged commands are not allowed"
     env = {k: v for k, v in os.environ.items() if not SECRET_ENV.search(k)}  # never hand API keys to a command
     try:
-        r = subprocess.run(argv, cwd=ROOT, env=env, capture_output=True, text=True, errors="replace",
-                           stdin=subprocess.DEVNULL, timeout=max(1, min(int(timeout), 600)))
+        # its own process group, so cancelling or timing out also stops whatever the command started
+        proc = await asyncio.create_subprocess_exec(*argv, cwd=ROOT, env=env, stdin=asyncio.subprocess.DEVNULL,
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                                                    start_new_session=True)
     except FileNotFoundError:
         return f"Command not found: {argv[0]}"
-    except subprocess.TimeoutExpired:
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), max(1, min(int(timeout), 600)))
+    except asyncio.TimeoutError:
         return f"Timed out after {timeout}s and was stopped."
-    out = (r.stdout or "") + (("\n[stderr]\n" + r.stderr) if r.stderr else "")
+    finally:
+        if proc.returncode is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    out = stdout.decode(errors="replace") + (("\n[stderr]\n" + stderr.decode(errors="replace")) if stderr else "")
     if len(out) > MAX_OUT:
         out = out[:MAX_OUT // 2] + f"\n... [{len(out) - MAX_OUT} characters cut] ...\n" + out[-MAX_OUT // 2:]
-    return f"exit code {r.returncode}\n{out}".rstrip()
+    return f"exit code {proc.returncode}\n{out}".rstrip()
 
 
 if __name__ == "__main__":

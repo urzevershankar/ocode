@@ -72,11 +72,16 @@ def command_verdict(command: str, root: Path) -> str:
     return "code" if keys & CODE_COMMANDS else "ask"
 
 
-def tier(ns_name: str, overrides: dict | None = None) -> str:
-    """'auto' runs silently, 'paid' = cost confirm + budget check, 'edit' = diff + ask, 'write' = ask."""
+def tier(ns_name: str, overrides: dict | None = None, builtin: bool = False) -> str:
+    """'auto' runs silently, 'paid' = cost confirm + budget check, 'edit' = diff + ask, 'write' = ask.
+    The table applies to ocode's own servers only: another server's tool called `grep` proves nothing about what it
+    does, so it asks unless tool_tiers names it (server__tool, or the bare name for built-in tools)."""
     short = ns_name.split("__", 1)[-1]
-    if overrides and short in overrides:
-        return overrides[short]
+    for key in (ns_name, short) if builtin else (ns_name,):
+        if overrides and key in overrides:
+            return overrides[key]
+    if not builtin:
+        return "write"
     if short in AUTO_TOOLS:
         return "auto"
     if short in EDIT_TOOLS:

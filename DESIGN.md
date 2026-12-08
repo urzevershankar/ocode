@@ -20,7 +20,7 @@ cd ~/any-folder && ocode
         │                       │
  Context trimming (ctx.py)   Permission gate + budget (gate.py)
         │                       │
- OpenRouter (openrouter.py)   MCP manager (mcp_manager.py): stdio servers on one background event loop
+ OpenRouter (openrouter.py)   MCP manager (mcp_manager.py): stdio and HTTP servers on one background event loop
    chat, catalog, key info        │
                                   ├─► openrouter-video  video, image, captions, search, download, podcast, notes   (servers/media_server.py)
                                   └─► code              read, search, edit, run_command, images, PDF/docx         (servers/code_server.py)
@@ -34,7 +34,7 @@ knowing about the client.
 | File | Responsibility |
 |---|---|
 | `cli.py` | UI, slash commands, agent loop, tool dispatch, wizards (`/task`, `/output`), Ctrl-C handling |
-| `mcp_manager.py` | start servers, list tools/resources/prompts, call tools; sync facade over async MCP sessions |
+| `mcp_manager.py` | start servers, list tools/resources/prompts (all pages), call tools; sync facade over async MCP sessions, one task per server, reconnect. A prompt name used by two servers becomes `server__name`; result types ocode cannot show are named, not dropped |
 | `gate.py` | permission tiers, command lists, video cost estimate, session budget |
 | `openrouter.py` | model catalog and category lists, key balance, streaming chat with cost |
 | `tasks.py` | task types, candidate models with price and estimate, "looks like coding" check |
@@ -42,6 +42,7 @@ knowing about the client.
 | `sessions.py` | save and resume chats as JSONL |
 | `fallback.py` | free-to-free model fallback on rate limits |
 | `config.py` | defaults, config file, key loading |
+| `serverui.py` | what a server may ask of you: sampling, elicitation, progress |
 | `trust.py` | approval of a folder's own `.ocode` settings |
 | `memory.py` | project memory and the file ledger |
 | `keys.py` | Esc handling, pickers, y/N prompts |
@@ -50,6 +51,9 @@ knowing about the client.
 ## Permission gate (the core safety idea)
 
 Cost and risk decide whether a tool runs silently. Unknown tools are never auto-run.
+
+The table below applies only to ocode's own two servers (recognised by the script path in `mcp.json`). Every tool from
+another server is in the `write` tier, because a name such as `grep` says nothing about what it does.
 
 | Tier | Tools | Behaviour |
 |---|---|---|
@@ -60,7 +64,7 @@ Cost and risk decide whether a tool runs silently. Unknown tools are never auto-
 | `run` | run_command | read-only commands run at once; test runners and linters ask once per session; anything else asks every time |
 | `write` | everything else (save_note, merge_videos, make_thumbnail, download_video, set_output_settings, ...) | asks y/N, or auto-approve with `/allow writes` |
 
-`tool_tiers` in config overrides any tool's tier. The session budget defaults to $5. The status bar shows the
+`tool_tiers` in config overrides a tool's tier: by `server__tool`, or by the bare name for ocode's own tools. The session budget defaults to $5. The status bar shows the
 tightest of the key limit and any workspace budgets from OpenRouter, because video charges post late and the
 client adds this session's spend on top of what OpenRouter has posted.
 
@@ -82,6 +86,21 @@ The same loop serves every task; coding differs only in which tools the model pi
 explore (`list_files`, `grep`, `read_file`) before answering, make the smallest edit, and check it with `run_command`.
 A refused or denied call is returned to the model as text, so it can correct itself or ask you. One user message gets at
 most 8 model steps (`MAX_STEPS`); ocode then says it stopped, and "continue" resumes.
+
+## MCP features (`mcp_manager.py`, `serverui.py`)
+
+- **Transports.** An entry with `command` is stdio; an entry with `url` (and optional `headers`) is Streamable HTTP.
+  `${VAR}` is expanded in `url`, `headers` and `env` of `~/.ocode/mcp.json` only, so a folder's file cannot send your
+  environment variables anywhere.
+- **Threads.** The MCP library is async and the UI is not. Progress, sampling and elicitation are queued to the main
+  thread, which is waiting inside the call. A request that arrives when no call is running is refused.
+- **Cancel.** Esc or Ctrl-C sends `notifications/cancelled`, except for paid tools. A server only stops if its tool is
+  async; `run_command` is, and kills the command's whole process group.
+- **Reconnect.** If a call fails and the server no longer answers a ping, it is restarted. The call is not repeated,
+  because it may already have had an effect.
+- **List changes** are picked up before the next model call.
+- **Sampling and elicitation** are shown with control characters removed, refused in unattended runs, and never
+  automatic. Sampling uses your current model, is capped at 2,000 tokens and counts against the budget.
 
 ## Context trimming
 
@@ -196,6 +215,7 @@ written to config, and is scrubbed from saved sessions. Only the normal key is u
 - No sandbox: allowed test runners and approved commands run with your user's rights.
 - OpenRouter video charges can post late, so "key $X left" may read high; spend from earlier or crashed sessions is
   not in the session total.
-- stdio MCP servers only. Automated tests cover permissions, folder trust and the step limit, not the paid media tools.
+- No OAuth, no SSE transport, no resource subscriptions, no web-page (URL) elicitation. Sampling is text only.
+- Automated tests cover permissions, folder trust, the step limit and the MCP client, not the paid media tools.
 - Podcast audio quality depends on the TTS model; the default (Kokoro) is cheapest, not necessarily best.
 - Cheap default models are weak at multi-file coding; choose a stronger one in `/task` for that.

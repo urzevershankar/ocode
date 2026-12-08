@@ -39,8 +39,8 @@ def test_everything_else_asks(root, command):
 
 def test_unknown_and_edit_tools_never_auto_run():
     assert tier("x__something_new") == "write"
-    assert tier("code__edit_file") == "edit"
-    assert tier("code__run_command") == "run"
+    assert tier("code__edit_file", builtin=True) == "edit"
+    assert tier("code__run_command", builtin=True) == "run"
 
 
 def test_file_tools_stay_in_project(root, monkeypatch):
@@ -51,3 +51,13 @@ def test_file_tools_stay_in_project(root, monkeypatch):
     for path in ("../x", "/etc/hosts", "out/hosts", ".env", ".git/config"):
         assert server.read_file(path).startswith("Refused"), path
     assert server.write_file(".ocode/mcp.json", "{}").startswith("Refused")
+
+
+def test_run_command_runs_and_times_out(root, monkeypatch):
+    import asyncio
+    monkeypatch.setenv("OCODE_PROJECT_DIR", str(root))
+    spec = importlib.util.spec_from_file_location("code_server_for_commands", SERVER)
+    server = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(server)
+    assert asyncio.run(server.run_command("pwd")).startswith("exit code 0")
+    assert asyncio.run(server.run_command("sleep 5", timeout=1)).startswith("Timed out")

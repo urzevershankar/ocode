@@ -65,6 +65,17 @@ Create `~/.ocode/mcp.json` (available in every folder; `examples/mcp.example.jso
 Use absolute paths. ocode passes `OCODE_PROJECT_DIR` (the folder you launched from) to every server, which is how
 videos and notes land in the right place.
 
+### Remote servers
+
+An entry with a `url` connects over Streamable HTTP. Keep tokens in environment variables:
+
+```json
+{ "mcpServers": { "name": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ${MY_TOKEN}" } } } }
+```
+
+`${VAR}` works only in `~/.ocode/mcp.json`. Servers that require an OAuth sign-in do not work. What you ask a remote
+server to do, including the arguments the model passes, leaves your machine.
+
 ## 6. Make `ocode` available everywhere
 
 Add to `~/.zshrc`, then open a new terminal:
@@ -151,7 +162,7 @@ Per-project output settings (folder and format) are stored in `<project>/.ocode/
 |---|---|
 | `Secrets file not found` | set `OPENROUTER_API_KEY` or create the secrets file (step 3) |
 | `MCP tools: 0` | `~/.ocode/mcp.json` missing or wrong paths; read `<folder>/.ocode/mcp.log` |
-| A server shows `failed` | run its command by hand to see the error; usually a missing `pip install` in that venv |
+| A server shows `failed` | run its command by hand to see the error; usually a missing `pip install` in that venv. Then `/mcp reconnect` |
 | `HTTP Error 403` on a YouTube download | `brew upgrade yt-dlp` |
 | `ffmpeg not found` | `brew install ffmpeg` |
 | Status bar blank in a scripted terminal | the terminal must answer the cursor-position query (a real terminal does) |

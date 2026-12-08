@@ -29,6 +29,7 @@ class _Line:
 
     def __init__(self, verbs: list[str]):
         self.verbs, self.t0 = verbs, time.time()
+        self.note = ""  # progress reported by a server
         self.verb, self.change_at = random.choice(verbs), self.t0 + 3
 
     def __rich__(self) -> Text:
@@ -36,18 +37,28 @@ class _Line:
         if now >= self.change_at and len(self.verbs) > 1:
             self.verb = random.choice([v for v in self.verbs if v != self.verb])
             self.change_at = now + 3
-        return Text.assemble((f"{self.verb}… ", "cyan"), (f"{int(now - self.t0)}s · Esc to cancel", "dim"))
+        return Text.assemble((f"{self.verb}… ", "cyan"), (f"{self.note}{int(now - self.t0)}s · Esc to cancel", "dim"))
 
 
 class Busy:
     def __init__(self, console: Console):
         self.console, self._status, self._esc = console, None, EscWatcher()
+        self._line = None
 
     def start(self, verbs: list[str] | None = None) -> None:
         if self._status is None:
-            self._status = self.console.status(_Line(verbs or VERBS), spinner="dots")
+            self._line = _Line(verbs or VERBS)
+            self._status = self.console.status(self._line, spinner="dots")
             self._status.start()
             self._esc.start()
+
+    def note(self, text: str) -> None:
+        if self._line is not None:
+            self._line.note = text + " · " if text else ""
+
+    @property
+    def active(self) -> bool:
+        return self._status is not None
 
     def stop(self) -> None:
         if self._status is not None:

@@ -80,11 +80,26 @@ Slash commands: `/help` lists them all (`/model /models /task /budget /cost /all
 See [HOW_TO_RUN_LOCALLY.md](HOW_TO_RUN_LOCALLY.md). Short version: Python 3.11, `pip install -e .`, put your
 OpenRouter key in `OPENROUTER_API_KEY`, register the two servers in `~/.ocode/mcp.json` (see `examples/`), run `ocode`.
 
+## MCP support
+
+| Feature | In ocode |
+|---|---|
+| Transports | stdio and Streamable HTTP |
+| Tools, resources, prompts | yes, including paged lists and live list changes |
+| Progress and cancel | progress shows on the status line; Esc tells the server to stop (not for paid jobs, which finish and are saved) |
+| Reconnect | automatic when a server is lost (the failed call is not repeated), or `/mcp reconnect [name]` |
+| Roots | local servers are told the project folder; remote servers are not |
+| Elicitation (a server asks you a question) | form questions, sent only after you confirm |
+| Sampling (a server asks for a model reply) | shown to you first, y/N each time, billed to your budget, 2,000 tokens at most |
+
+**Tools from servers other than ocode's two always ask** before running, whatever they are called. To change one, name it
+in `tool_tiers` as `server__tool`, for example `{"weather__forecast": "auto"}`.
+
 ## How ocode differs from other MCP tools
 
 First, the terms. An MCP **server** exposes tools (the reference filesystem or fetch servers are examples). An MCP
 **client** connects to servers and lets a model use them. ocode is a client. It also ships two small servers of its
-own (`servers/media_server.py` and `servers/code_server.py`), but you can plug in any stdio MCP server.
+own (`servers/media_server.py` and `servers/code_server.py`), but you can plug in any stdio or Streamable HTTP MCP server.
 
 Compared with general-purpose MCP clients, ocode is deliberately narrower and more money-aware:
 
@@ -109,9 +124,9 @@ What ocode does **not** have (so you can choose the right tool):
   user's rights. See [Coding](#coding).
 - No OCR for scanned PDFs, no burned-in captions, no built-in scheduler (use cron/launchd with `--run`).
 - No subagents, plan mode, hooks or skills.
-- stdio MCP servers only: no HTTP/SSE remote servers and no OAuth sign-in.
+- No OAuth sign-in: remote servers work with no login or with a token header. The older SSE transport is not supported.
 - Quality depends on the model you pick. The cheap default is weak at multi-file coding.
-- It is a young project. The automated tests cover the permission rules, folder approval and the step limit; the rest
+- It is a young project. The automated tests cover the permission rules, folder approval, the step limit and the MCP client; the rest
   was checked by hand and with scripted terminal sessions. It has only been run on macOS.
 
 ## Cost and safety at a glance

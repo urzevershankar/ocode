@@ -11,8 +11,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import anyio
 import httpx
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
 
 BASE = "https://openrouter.ai/api/v1"
 # The client passes the folder it was launched in; videos, notes and the job journal go there.
@@ -186,7 +187,7 @@ def list_video_models(name_filter: str = "") -> str:
 
 
 @mcp.tool()
-def generate_video(
+async def generate_video(
     prompt: str,
     model: str = DEFAULT_MODEL,
     duration: int = 10,
@@ -196,6 +197,7 @@ def generate_video(
     generate_audio: bool | None = None,
     output_path: str | None = None,
     max_wait_seconds: int = 540,
+    ctx: Context | None = None,
 ) -> str:
     """Generate a video from a text prompt (optionally animating a first-frame image) and
     download the mp4 to disk. Costs real money (HeyGen 480p 10s is about $0.20).
@@ -223,11 +225,14 @@ def generate_video(
              "prompt": prompt[:200], "output_path": output_path})
     deadline = time.time() + max_wait_seconds
     while time.time() < deadline:
-        time.sleep(10)
-        job = _get_job(sub["polling_url"])
+        await anyio.sleep(10)
+        job = await anyio.to_thread.run_sync(_get_job, sub["polling_url"])
         st = job.get("status")
+        if ctx is not None:
+            waited = max_wait_seconds - (deadline - time.time())
+            await ctx.report_progress(int(waited), None, f"seconds, job {st}")
         if st == "completed":
-            return _finish(job, prompt, output_path)
+            return await anyio.to_thread.run_sync(_finish, job, prompt, output_path)
         if st in ("failed", "cancelled", "expired"):
             _ledger({"event": "done", "id": sub["id"], "status": st, "cost": (job.get("usage") or {}).get("cost")})
             return f"Job {sub['id']} {st}: {job.get('error')}"
