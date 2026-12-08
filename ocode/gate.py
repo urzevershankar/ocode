@@ -1,5 +1,6 @@
 """Permission tiers, video cost estimation and session budget."""
 import shlex
+from pathlib import Path
 
 AUTO_TOOLS = {"list_video_models", "get_video_job", "read_shots", "read_note", "get_output_settings",
               "list_video_jobs", "estimate_podcast_audio", "estimate_image", "read_file", "list_files", "grep", "view_image", "read_document"}  # read-only code tools
@@ -13,7 +14,8 @@ SAFE_COMMANDS = {
     ("ls", None), ("pwd", None), ("wc", None),
 }
 UNSAFE_FLAGS = ("--output", "-o", "--fix", "--ext-diff", "--textconv", "--write", "--unsafe-fixes", "-fix",
-                "--exec", "--open-files-in-pager", "-O")  # flags that write files or run other programs
+                "--exec", "--open-files-in-pager", "-O",  # flags that write files or run other programs
+                "--no-index", "--files0-from")  # flags that make a command read arbitrary files
 PAID_TOOLS = {"generate_video", "podcast_audio", "generate_image"}
 PAID_ESTIMATORS = {"podcast_audio": "estimate_podcast_audio", "generate_image": "estimate_image"}  # free server tool that prices a call
 SMALL_TOOLS = {"web_search", "make_captions"}  # a few cents: auto-run under SMALL_CAP, always counted in the budget
@@ -21,8 +23,28 @@ SMALL_CAP = 0.02
 VIDEO_DEFAULTS = {"model": "heygen/heygen-video-1", "duration": 10, "resolution": "480p"}
 
 
-def command_verdict(command: str) -> str:
-    """'auto' if the command is on the allowlist, otherwise 'ask'. Anything with shell syntax is 'ask' too (the
+def _off_limits(arg: str, root: Path) -> bool:
+    """True if an argument could name a file outside the project, a secret or .git. Checks the argument itself, the
+    value in --flag=value, -Xvalue and @file forms, and the path in git's rev:path."""
+    values = [arg, arg.partition("=")[2], arg.partition(":")[2]]
+    if arg.startswith("-") and not arg.startswith("--"):
+        values.append(arg[2:])
+    for v in (v.lstrip("@") for v in values):
+        if not v:
+            continue
+        try:
+            rel = (root / v).resolve().relative_to(root)  # follows symlinks and ".."
+        except (ValueError, OSError, RuntimeError):
+            return True
+        name = rel.name.lower()
+        if name == ".env" or name.startswith(".env.") or "secret" in name or name.endswith((".pem", ".key")) \
+                or ".git" in rel.parts:
+            return True
+    return False
+
+
+def command_verdict(command: str, root: Path) -> str:
+    """'auto' if the command is on the allowlist and names nothing off limits, otherwise 'ask'. Anything with shell syntax is 'ask' too (the
     server refuses it anyway). Never raises."""
     try:
         argv = shlex.split(command)
@@ -30,8 +52,13 @@ def command_verdict(command: str) -> str:
         return "ask"
     if not argv or any(ch in command for ch in "|&;<>`$(){}*?~\n"):
         return "ask"
-    if any(a == f or a.startswith(f + "=") for a in argv[1:] for f in UNSAFE_FLAGS):
-        return "ask"
+    for a in argv[1:]:
+        name = a.partition("=")[0]
+        abbreviated = name.startswith("--") and len(name) > 3  # git accepts shortened long flags
+        if any(name == f or (abbreviated and f.startswith(name)) for f in UNSAFE_FLAGS):
+            return "ask"
+        if _off_limits(a, root.resolve()):
+            return "ask"
     prog = argv[0]
     if (prog, None) in SAFE_COMMANDS:
         return "auto"

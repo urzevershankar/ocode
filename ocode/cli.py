@@ -364,8 +364,8 @@ def main():
                 return "[denied by user; the file was not changed. Ask what they want instead of retrying the same edit]"
         elif t == "run":
             cmd = str(args.get("command", ""))
-            if command_verdict(cmd) == "ask":
-                console.print(f"  [bold]$ {cmd}[/bold]  [dim](not on the safe list; runs in the project folder)[/dim]")
+            if command_verdict(cmd, project) == "ask":
+                console.print(f"  [bold]$ {cmd}[/bold]  [dim](needs approval; runs in the project folder)[/dim]")
                 if not yn("  Run this command? [y/N] "):
                     return "[denied by user; the command was not run. Ask what they want instead of retrying it]"
         elif t == "write" and not allow_writes:
