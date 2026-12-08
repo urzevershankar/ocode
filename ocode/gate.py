@@ -5,13 +5,16 @@ from pathlib import Path
 AUTO_TOOLS = {"list_video_models", "get_video_job", "read_shots", "read_note", "get_output_settings",
               "list_video_jobs", "estimate_podcast_audio", "estimate_image", "read_file", "list_files", "grep", "view_image", "read_document"}  # read-only code tools
 EDIT_TOOLS = {"edit_file", "write_file"}  # code changes: diff shown, always asks (even with /allow writes)
-# run_command: (program, subcommand or None) pairs that run without asking. No shell is ever used, and the
+# run_command: (program, subcommand or None) pairs that can run without asking. No shell is ever used, and the
 # subcommand must be the first argument, so `git -c x=y status` or `git push` fall through to "ask".
 SAFE_COMMANDS = {
     ("git", "status"), ("git", "diff"), ("git", "log"), ("git", "show"), ("git", "blame"),
+    ("ls", None), ("pwd", None), ("wc", None),
+}
+# Test runners and linters execute or load the project's own code: allowed once per session, then without asking.
+CODE_COMMANDS = {
     ("pytest", None), ("python", "-m pytest"), ("python3", "-m pytest"),
     ("ruff", "check"), ("flake8", None), ("mypy", None), ("npm", "test"), ("go", "test"), ("cargo", "test"),
-    ("ls", None), ("pwd", None), ("wc", None),
 }
 UNSAFE_FLAGS = ("--output", "-o", "--fix", "--ext-diff", "--textconv", "--write", "--unsafe-fixes", "-fix",
                 "--exec", "--open-files-in-pager", "-O",  # flags that write files or run other programs
@@ -44,7 +47,7 @@ def _off_limits(arg: str, root: Path) -> bool:
 
 
 def command_verdict(command: str, root: Path) -> str:
-    """'auto' if the command is on the allowlist and names nothing off limits, otherwise 'ask'. Anything with shell syntax is 'ask' too (the
+    """'auto' (read-only), 'code' (runs project code) or 'ask'. A listed command that names something off limits is 'ask'. Anything with shell syntax is 'ask' too (the
     server refuses it anyway). Never raises."""
     try:
         argv = shlex.split(command)
@@ -59,14 +62,14 @@ def command_verdict(command: str, root: Path) -> str:
             return "ask"
         if _off_limits(a, root.resolve()):
             return "ask"
-    prog = argv[0]
-    if (prog, None) in SAFE_COMMANDS:
+    keys = {(argv[0], None)}
+    if len(argv) > 1:
+        keys.add((argv[0], argv[1]))
+    if len(argv) > 2:
+        keys.add((argv[0], f"{argv[1]} {argv[2]}"))
+    if keys & SAFE_COMMANDS:
         return "auto"
-    if len(argv) > 1 and (prog, argv[1]) in SAFE_COMMANDS:
-        return "auto"
-    if len(argv) > 2 and (prog, f"{argv[1]} {argv[2]}") in SAFE_COMMANDS:
-        return "auto"
-    return "ask"
+    return "code" if keys & CODE_COMMANDS else "ask"
 
 
 def tier(ns_name: str, overrides: dict | None = None) -> str:

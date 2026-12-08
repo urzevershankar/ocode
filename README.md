@@ -27,15 +27,15 @@ model).
 |---|---|---|
 | Explore | `read_file`, `list_files`, `grep` | no |
 | Change | `edit_file`, `write_file` | always, with the diff (even with `/allow writes`) |
-| Check | `run_command` | no for the safe list (`git status/diff/log/show/blame`, `pytest`, `ruff check`, `flake8`, `mypy`, `npm test`, `go test`, `cargo test`, `ls`, `pwd`, `wc`); yes for anything else |
+| Check | `run_command` | `git status/diff/log/show/blame`, `ls`, `pwd`, `wc`: no. Test runners and linters (`pytest`, `ruff check`, `flake8`, `mypy`, `npm test`, `go test`, `cargo test`): once per session. Anything else: every time |
 
 Know before using it on code:
 
-- A safe-list command still asks if it names a path outside the project, a secret file or `.git`, or uses a flag that
+- A listed command still asks if it names a path outside the project, a secret file or `.git`, or uses a flag that
   writes files or reads arbitrary ones.
-- **The safe list is not a sandbox.** Test runners and linters execute or load the project's own code, and git history
-  can contain secrets that were committed. Do not run ocode on code you do not trust.
-- One message allows at most 8 model steps. On a longer task ocode stops there; send "continue".
+- **These rules are not a sandbox.** Once allowed, test runners and linters execute the project's own code, and git
+  history can contain secrets that were committed. Do not run ocode on code you do not trust.
+- One message allows at most 8 model steps. ocode says when it stops there; type "continue".
 - The cheap default model is weak at multi-file changes; pick a stronger one with `/task`.
 
 ## What you can do
@@ -103,8 +103,8 @@ What ocode does **not** have (so you can choose the right tool):
 - No subagents, plan mode, hooks or skills.
 - stdio MCP servers only: no HTTP/SSE remote servers and no OAuth sign-in.
 - Quality depends on the model you pick. The cheap default is weak at multi-file coding.
-- It is a young project, tested by hand and by scripted terminal sessions; there is no automated test suite yet,
-  and it has only been run on macOS.
+- It is a young project. The automated tests cover the permission rules, folder approval and the step limit; the rest
+  was checked by hand and with scripted terminal sessions. It has only been run on macOS.
 
 ## Cost and safety at a glance
 
@@ -114,8 +114,8 @@ What ocode does **not** have (so you can choose the right tool):
 - Downloading is only for content you have the right to download; each URL is shown for approval.
 - File tools (read, search, edit) are confined to the launch folder and refuse secrets, key files and `.git`.
   `run_command` is not confined this way.
-- A folder's own `.ocode/mcp.json` starts its servers without asking, and `.ocode/config.json` can loosen tool
-  permissions. Check both before running ocode in a folder someone else gave you.
+- A folder's own `.ocode/mcp.json` and `.ocode/config.json` are shown to you and used only after you approve them.
+  Approval is remembered until either file changes.
 
 ## Layout
 
@@ -126,6 +126,7 @@ servers/
   code_server.py    code tools: read, search, edit, run commands, read PDF/docx (MCP server)
   requirements.txt
 examples/           mcp.example.json, PROJECT.example.md
+tests/              offline tests (`pytest`)
 DESIGN.md           how it works and why
 PHASES.md           what is built and what is next
 HOW_TO_RUN_LOCALLY.md

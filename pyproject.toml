@@ -8,12 +8,18 @@ authors = [{name = "Shankar Muthu"}]
 requires-python = ">=3.11"
 dependencies = ["openai>=1.50", "httpx", "prompt_toolkit>=3.0", "rich>=13", "mcp<2", "pillow>=10", "pypdf"]
 
+[project.optional-dependencies]
+test = ["pytest"]
+
 [project.scripts]
 ocode = "ocode.cli:main"
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [tool.setuptools]
 packages = ["ocode"]

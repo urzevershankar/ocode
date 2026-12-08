@@ -43,7 +43,7 @@ dependencies, listed in `servers/requirements.txt`, are already client dependenc
 ## 5. Register the servers
 
 Create `~/.ocode/mcp.json` (available in every folder; `examples/mcp.example.json` is a template). A folder's own
-`.ocode/mcp.json` can add or override servers.
+`.ocode/mcp.json` can add or override servers; ocode asks you to approve it first.
 
 ```json
 {
@@ -95,7 +95,7 @@ and a status bar with your key balance. If `MCP tools: 0` or a server shows `fai
 
 ### Cheap checks (fractions of a cent)
 - Coding: in a folder with some code, ask "which function decides X?" (read-only tools). Then "fix it and run the
-  tests": you get a diff and a y/N before any file changes, and `pytest` runs without asking. Tests need to be
+  tests": you get a diff and a y/N before any file changes, then one y/N to allow test runners for the session. Tests need to be
   runnable from the `PATH` ocode was started with (activate the project's virtualenv first).
 - Ask it to search the web for something current: about $0.007, shown as `search cost`.
 - Run a story or podcast prompt, for example `/prompt podcast_script topic=why the sky is blue minutes=2`, then
@@ -108,6 +108,13 @@ appears in the folder you launched from.
 ### Crash-recovery check
 Start a paid video, press Ctrl-C while it renders, quit, start `ocode` again: it should warn about the unfinished
 job, and `/jobs recover` should download it.
+
+## Run the tests (no key, no cost)
+
+```bash
+.venv/bin/pip install -e '.[test]'
+.venv/bin/python -m pytest -q
+```
 
 ## Config reference (`~/.ocode/config.json` or `<project>/.ocode/config.json`, all optional; the project file wins)
 
@@ -124,8 +131,9 @@ job, and `/jobs recover` should download it.
 ## Scheduled (unattended) runs
 
 `ocode --run "prompt" [--budget 0.25] [--project DIR]` runs one prompt and exits. Nobody can answer a question, so every
-approval is refused: paid tools, edits, `save_note` and other write tools, and commands that are not on the safe list do
-not run; reading, searching, web search, captions and safe-list commands do. The session is saved like any other (see `/sessions`). Example crontab line (weekdays 08:00):
+approval is refused: paid tools, edits, `save_note` and other write tools, and commands that are not read-only do
+not run; reading, searching, web search, captions and read-only commands do. Test runners are refused, and a folder's own `.ocode` settings are used
+only if you approved them earlier in an interactive session. The session is saved like any other (see `/sessions`). Example crontab line (weekdays 08:00):
 
 ```
 0 8 * * 1-5  cd ~/my-project && ~/ocode/.venv/bin/ocode --run "Search the web for today's news on X and summarise it" --budget 0.10 >> .ocode/cron.log 2>&1

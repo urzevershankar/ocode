@@ -27,12 +27,13 @@ class MCPManager:
         self._stop: asyncio.Event | None = None
 
     @staticmethod
-    def load_servers(project_dir: Path) -> dict:
-        """User-level ~/.ocode/mcp.json first, then <project>/.ocode/mcp.json (same name overrides)."""
+    def load_servers(project_servers: dict | None = None) -> dict:
+        """~/.ocode/mcp.json, then the project's servers (only passed in once approved; same name overrides)."""
         servers: dict = {}
-        for p in (Path.home() / ".ocode" / "mcp.json", project_dir / ".ocode" / "mcp.json"):
-            if p.exists():
-                servers.update(json.loads(p.read_text()).get("mcpServers", {}))
+        user = Path.home() / ".ocode" / "mcp.json"
+        if user.exists():
+            servers.update(json.loads(user.read_text()).get("mcpServers", {}))
+        servers.update(project_servers or {})
         return servers
 
     def start(self, servers: dict, log_path: Path | None = None, project: Path | None = None):

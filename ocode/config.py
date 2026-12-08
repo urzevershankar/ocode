@@ -18,11 +18,13 @@ DEFAULTS = {
 }
 
 
-def load_config(project_dir: Path) -> dict:
+def load_config(project_cfg: dict | None = None) -> dict:
+    """Defaults, then ~/.ocode/config.json, then the project's config (only passed in once approved, see trust.py)."""
     cfg = dict(DEFAULTS)
-    for p in (Path.home() / ".ocode" / "config.json", project_dir / ".ocode" / "config.json"):  # user, then project
-        if p.exists():
-            cfg.update(json.loads(p.read_text()))
+    user = Path.home() / ".ocode" / "config.json"
+    if user.exists():
+        cfg.update(json.loads(user.read_text()))
+    cfg.update(project_cfg or {})
     return cfg
 
 

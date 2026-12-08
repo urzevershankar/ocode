@@ -23,6 +23,7 @@ from .openrouter import OpenRouter
 from .sessions import SessionStore
 from .spinner import TOOL_VERBS, Busy
 from .tasks import TASKS, candidates, describe, looks_like_coding
+from .trust import load_project
 
 console = Console()
 busy = Busy(console)
@@ -86,7 +87,7 @@ def main():
     ap.add_argument("--resume", nargs="?", const="latest", metavar="ID", help="continue the latest (or given) saved chat")
     ap.add_argument("--project", metavar="DIR", help="project folder (default: the current folder)")
     ap.add_argument("--run", metavar="PROMPT", help="unattended: run one prompt and exit (for cron/launchd). Nothing can be "
-                    "approved, so tools that ask (paid, edits, most commands) are refused; spend is capped by --budget")
+                    "approved, so tools that ask (paid, edits, tests, most commands) are refused; spend is capped by --budget")
     ap.add_argument("--budget", type=float, metavar="USD", help="spend cap for --run (default 0.25)")
     args_cli = ap.parse_args()
     headless = bool(args_cli.run)
@@ -97,7 +98,18 @@ def main():
         console.print(f"[dim]{message.strip()} -> no (unattended run: nothing can be approved)[/dim]")
         return False
     project = resolve_project(args_cli.project)
-    cfg = load_config(project)
+
+    def confirm_project(shown: str) -> bool:
+        console.print("[yellow]This folder has its own ocode settings. Its servers run programs on your computer and its "
+                      "config can loosen permissions. Approve only if you trust where the folder came from.[/yellow]")
+        console.print(shown, markup=False, highlight=False)
+        ok = yn("  Use these settings? [y/N] ")
+        if not ok:
+            console.print("[dim]ignored; using only your ~/.ocode settings[/dim]")
+        return ok
+
+    project_cfg, project_servers = load_project(project, confirm_project)
+    cfg = load_config(project_cfg)
     api_key = load_api_key(cfg["secrets_file"])
     or_ = OpenRouter(api_key)
     store = SessionStore(project, api_key)
@@ -105,6 +117,7 @@ def main():
     budget = Budget(args_cli.budget if headless and args_cli.budget is not None else 0.25 if headless else float(cfg["budget_usd"]))
     overrides = {} if headless else cfg.get("tool_tiers", {})  # unattended runs never loosen a tool's permission
     allow_writes = False
+    allow_code = False  # test runners and linters, approved once per session
     messages: list[dict] = []
     (project / ".ocode").mkdir(exist_ok=True)
 
@@ -130,7 +143,7 @@ def main():
         session.bottom_toolbar = lambda: toolbar()
 
     mcp = MCPManager()
-    servers = MCPManager.load_servers(project)
+    servers = MCPManager.load_servers(project_servers)
     mcp.start(servers, project / ".ocode" / "mcp.log", project)
     tools = mcp.openai_tools()
     if mcp.resources:
@@ -308,7 +321,7 @@ def main():
     pending_images: list[tuple[str, str]] = []
 
     def run_tool(c: dict) -> str:
-        nonlocal allow_writes
+        nonlocal allow_writes, allow_code
         try:
             args = json.loads(c["arguments"] or "{}")
         except json.JSONDecodeError:
@@ -364,7 +377,13 @@ def main():
                 return "[denied by user; the file was not changed. Ask what they want instead of retrying the same edit]"
         elif t == "run":
             cmd = str(args.get("command", ""))
-            if command_verdict(cmd, project) == "ask":
+            verdict = command_verdict(cmd, project)
+            if verdict == "code" and not allow_code:
+                console.print(f"  [bold]$ {cmd}[/bold]  [dim](runs this project's own code)[/dim]")
+                if not yn("  Allow test runners and linters for this session? [y/N] "):
+                    return "[denied by user; the command was not run. Ask what they want instead of retrying it]"
+                allow_code = True
+            elif verdict == "ask":
                 console.print(f"  [bold]$ {cmd}[/bold]  [dim](needs approval; runs in the project folder)[/dim]")
                 if not yn("  Run this command? [y/N] "):
                     return "[denied by user; the command was not run. Ask what they want instead of retrying it]"
@@ -684,6 +703,9 @@ def main():
                     messages.append({"role": "user", "content": [{"type": "text", "text": "Image(s) from the tool above:"}] + [
                         {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}} for mime, data in pending_images]})
                     pending_images.clear()
+            else:
+                console.print(f"[yellow]Stopped after {MAX_STEPS} steps; the task may be unfinished. "
+                              "Type \"continue\" to carry on.[/yellow]")
         except KeyboardInterrupt:
             busy.stop()
             # cancel the turn but keep what already happened if tools ran (their results are real);

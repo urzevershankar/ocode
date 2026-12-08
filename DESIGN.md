@@ -33,13 +33,14 @@ knowing about the client.
 |---|---|
 | `cli.py` | UI, slash commands, agent loop, tool dispatch, wizards (`/task`, `/output`), Ctrl-C handling |
 | `mcp_manager.py` | start servers, list tools/resources/prompts, call tools; sync facade over async MCP sessions |
-| `gate.py` | permission tiers, safe command list, video cost estimate, session budget |
+| `gate.py` | permission tiers, command lists, video cost estimate, session budget |
 | `openrouter.py` | model catalog and category lists, key balance, streaming chat with cost |
 | `tasks.py` | task types, candidate models with price and estimate, "looks like coding" check |
 | `ctx.py` | trim the prompt sent to the model to a token budget |
 | `sessions.py` | save and resume chats as JSONL |
 | `fallback.py` | free-to-free model fallback on rate limits |
 | `config.py` | defaults, config file, key loading |
+| `trust.py` | approval of a folder's own `.ocode` settings |
 | `memory.py` | project memory and the file ledger |
 | `keys.py` | Esc handling, pickers, y/N prompts |
 | `spinner.py` | live status line while a model or tool is working |
@@ -54,7 +55,7 @@ Cost and risk decide whether a tool runs silently. Unknown tools are never auto-
 | `small` | web_search, make_captions | runs if the session still has at least $0.02; actual cost parsed from the result and added to the budget |
 | `paid` | generate_video, podcast_audio, generate_image | shows an estimate (audio and images use a free `estimate_` tool), refuses if it exceeds the remaining budget, asks y/N |
 | `edit` | edit_file, write_file | shows the diff, asks y/N every time |
-| `run` | run_command | runs at once if the command is on the safe list, otherwise shows it and asks y/N |
+| `run` | run_command | read-only commands run at once; test runners and linters ask once per session; anything else asks every time |
 | `write` | everything else (save_note, merge_videos, make_thumbnail, download_video, set_output_settings, ...) | asks y/N, or auto-approve with `/allow writes` |
 
 `tool_tiers` in config overrides any tool's tier. The session budget defaults to $5. The status bar shows the
@@ -78,7 +79,7 @@ client adds this session's spend on top of what OpenRouter has posted.
 The same loop serves every task; coding differs only in which tools the model picks. The system prompt tells it to
 explore (`list_files`, `grep`, `read_file`) before answering, make the smallest edit, and check it with `run_command`.
 A refused or denied call is returned to the model as text, so it can correct itself or ask you. One user message gets at
-most 8 model steps (`MAX_STEPS`); the loop then ends without a notice, and "continue" resumes.
+most 8 model steps (`MAX_STEPS`); ocode then says it stopped, and "continue" resumes.
 
 ## Context trimming
 
@@ -135,13 +136,23 @@ Writes are atomic (temp file, then rename).
 **Command runner:** `run_command` runs one command with no shell, so pipes, `&&`, redirects, wildcards and `$VARS` are
 refused, as are `sudo`, `su` and `doas`. It starts in the project folder, has a 120 s default timeout (max 600), caps
 output at 20,000 characters, and removes environment variables whose names look like keys, tokens or passwords. The
-client decides whether to ask (`command_verdict` in `gate.py`): a safe-list command runs at once only if it uses no flag
-that writes files or reads arbitrary ones (shortened spellings included) and no argument resolves outside the project
-(symlinks and `..` followed) or names a secret or `.git`.
+client decides whether to ask (`command_verdict` in `gate.py`), with three answers:
+- read-only (`git status/diff/log/show/blame`, `ls`, `pwd`, `wc`): runs at once;
+- runs project code (test runners, linters): asks once, then runs without asking for the rest of the session;
+- anything else: asks every time.
+A listed command falls into the last group if it uses a flag that writes files or reads arbitrary ones (shortened
+spellings included), or if an argument resolves outside the project (symlinks and `..` followed) or names a secret or
+`.git`.
 
-What this does not protect against: the check reads arguments, it is not a sandbox. Test runners and linters execute or
-load project code, which can read anything you can, including a key file on disk. `git log -p` and `git show` print
-whatever was committed, including a committed `.env`.
+What this does not protect against: the check reads arguments, it is not a sandbox. Allowed test runners can read
+anything you can, including a key file on disk. `git log -p` and `git show` print whatever was committed, including a
+committed `.env`. A folder copied with its `.git/config` can make git commands run programs.
+
+## Folder trust (`trust.py`)
+
+`<project>/.ocode/mcp.json` starts programs and `config.json` can change permissions, so ocode shows both and asks before
+using them. Approvals are stored in `~/.ocode/trusted.json` with a hash of the contents, so an edit asks again. Declined
+or unattended: the files are ignored and only your `~/.ocode` settings apply.
 
 ## Context across chats
 
@@ -160,7 +171,7 @@ A new chat starts empty unless you use `--resume`, so two small stores carry wha
 
 `config.json` (optional), `memory.md`, `artifacts.jsonl`, `output.json`, `mcp.json` (optional per-folder servers), `mcp.log` (server stderr),
 `history` (prompt history), `sessions/*.jsonl`, `video_jobs.jsonl`.
-User-level: `~/.ocode/mcp.json`.
+User-level: `~/.ocode/mcp.json`, `~/.ocode/trusted.json`.
 
 ## Key handling
 
@@ -180,12 +191,9 @@ written to config, and is scrubbed from saved sessions. Only the normal key is u
 
 ## Known limits
 
-- No sandbox: auto-run test runners execute project code (see Code server).
-- A folder's `.ocode/mcp.json` is started without asking, and its `config.json` `tool_tiers` can loosen permissions
-  (ignored by `--run`, but its `mcp.json` is not).
-- 8 model steps per message, with no notice when the limit is hit.
+- No sandbox: allowed test runners and approved commands run with your user's rights.
 - OpenRouter video charges can post late, so "key $X left" may read high; spend from earlier or crashed sessions is
   not in the session total.
-- stdio MCP servers only. No automated test suite; behaviour was checked by hand and with scripted terminal sessions.
+- stdio MCP servers only. Automated tests cover permissions, folder trust and the step limit, not the paid media tools.
 - Podcast audio quality depends on the TTS model; the default (Kokoro) is cheapest, not necessarily best.
 - Cheap default models are weak at multi-file coding; choose a stronger one in `/task` for that.

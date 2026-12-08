@@ -24,16 +24,19 @@ Built as a small server of our own (`servers/code_server.py`), not the stock fil
 |---|---|
 | B1 Read | `read_file`, `list_files`, `grep`, confined to the launch folder |
 | B2 Edit | `edit_file` / `write_file`: `dry_run` returns a diff, client shows it and always asks (even with `/allow writes`); refuses outside the folder, `.git`, secrets, `.ocode`, binaries, >1 MB; atomic writes |
-| B3 Run | `run_command`: one command, no shell; safe-list commands run at once, others ask each time; refuses pipes, `&&`, redirects, wildcards, sudo; timeout, capped output, API keys removed from its environment |
+| B3 Run | `run_command`: one command, no shell; read-only commands run at once, others ask; refuses pipes, `&&`, redirects, wildcards, sudo; timeout, capped output, API keys removed from its environment |
 
-Later fix: safe-list commands that name a path outside the project, a secret or `.git` now ask first.
+Later fixes: commands that name a path outside the project, a secret or `.git` ask first, and test runners ask once per
+session (see Hardening).
 
 Pass line (met, tested by driving the terminal): the model fixed a 2-file bug, each change was shown first, pytest ran
 unprompted and passed; `touch` asked, one approved and one denied.
 
-## Open
-- No notice when a message hits the 8-step limit.
-- No automated test suite.
+## Hardening (built, covered by `pytest`)
+- A folder's own `.ocode` settings need approval before use.
+- Test runners and linters ask once per session.
+- A notice is printed when a message hits the 8-step limit.
+- Offline tests in `tests/`.
 
 ## Phase C: other tasks (built 2026-12-07, each tested through the real terminal)
 - Image reading: built (`view_image`). Image generation: built (`generate_image`, default google/gemini-2.5-flash-image, ~$0.039 measured vs $0.040 estimated, reference images, aspect ratio, estimate + y/N first).
