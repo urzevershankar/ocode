@@ -19,5 +19,10 @@ One or two sentences: the series, product or story you are making, and the tone.
 3. Action and any spoken lines (keep lines short enough to fit the clip).
 4. Camera note, then ambient sound or "no dialogue".
 
+## For a code project
+- Language, layout and where the main entry point is.
+- The exact test and lint commands (one plain command each, no pipes or `&&`).
+- Conventions to follow, and files not to touch.
+
 ## Defaults
 - Video model, resolution and duration you normally want.

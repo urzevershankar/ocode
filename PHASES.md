@@ -4,9 +4,9 @@ ocode is a general MCP client tied to OpenRouter (one key, one balance). Each ph
 meet its pass/fail line before the next starts.
 
 ## Done
-- Phase A built: `web_search` (Exa via OpenRouter, ~$0.007, auto-approved under 2 cents, needs `engine: exa` or the plugin silently skips), `download_video` (yt-dlp, converts to the chosen format), prompts `story_outline` / `story_chapter` / `podcast_script`, `estimate_podcast_audio` + `podcast_audio` (OpenRouter TTS, default hexgrad/kokoro-82m, ~$0.0008/min, 4 parallel calls, real cost from /generation).
-- Video creation, job recovery, context trimming, MCP resources/prompts, per-folder projects, output settings,
-  task-based model picker (`/task`, OpenRouter category ranking + prices).
+- Core: video creation, job recovery, context trimming, MCP resources/prompts, per-folder projects, output settings,
+  task-based model picker (`/task`, OpenRouter category ranking + prices), project memory and file ledger.
+- Phases A, B and C below.
 
 ## Phase A: content and web (built 2026-12-05; podcast audio quality needs a listening test)
 | Step | What | Pass/fail |
@@ -17,14 +17,23 @@ meet its pass/fail line before the next starts.
 | A4 Podcast | Script: MCP prompt `podcast_script` (two hosts, segments, timings) saved as .md. Audio (only if chosen): OpenRouter audio-output models, cost shown before each run. | Script saved. If audio: a ~2 min mp3 in the folder, cost shown first. |
 | A5 Test + commit (done) | Free paths tested by driving the terminal; paid paths run once with approval. | All of the above, then one commit. |
 
-## Phase B: coding tools
-Steps: B1 read-only tools (built) -> B2 `edit_file`/`write_file` with diff + y/N (built 2026-12-06: server `dry_run` returns a diff, client shows it and asks; always asks even with `/allow writes`; refuses outside the folder, symlinks out, `.git`, secrets, `.ocode`, binaries, >1 MB; atomic writes) -> B3 `run_command` (built 2026-12-06: one plain command, no shell; allowlisted read-only commands such as git status/diff/log, pytest, ruff check run at once, everything else shows the command and asks y/N each time; refuses pipes, `&&`, redirects, wildcards, sudo; runs in the project folder with a timeout, capped output, and API keys removed from its environment). Tested by driving the terminal: model fixed a 2-file bug, pytest ran unprompted and passed; `touch` asked, approved one, denied one.
-Use existing MCP servers plus a thin permission layer; do not hand-build editors.
-- Filesystem server limited to the launch folder: read, search, edit.
-- Every write shows a diff and asks y/N. Never outside the folder, never `.git` or secrets files.
-- Shell (no shell syntax) via an allowlist (git status/diff/log, test runner, linters); anything else asks each time.
-- `/task` coding already picks the model (ranking + cost shown).
-- Pass: fix a small bug across two files; each change is shown before it is applied; tests run and pass.
+## Phase B: coding tools (built 2026-12-06)
+Built as a small server of our own (`servers/code_server.py`), not the stock filesystem server.
+
+| Step | What |
+|---|---|
+| B1 Read | `read_file`, `list_files`, `grep`, confined to the launch folder |
+| B2 Edit | `edit_file` / `write_file`: `dry_run` returns a diff, client shows it and always asks (even with `/allow writes`); refuses outside the folder, `.git`, secrets, `.ocode`, binaries, >1 MB; atomic writes |
+| B3 Run | `run_command`: one command, no shell; safe-list commands run at once, others ask each time; refuses pipes, `&&`, redirects, wildcards, sudo; timeout, capped output, API keys removed from its environment |
+
+Later fix: safe-list commands that name a path outside the project, a secret or `.git` now ask first.
+
+Pass line (met, tested by driving the terminal): the model fixed a 2-file bug, each change was shown first, pytest ran
+unprompted and passed; `touch` asked, one approved and one denied.
+
+## Open
+- No notice when a message hits the 8-step limit.
+- No automated test suite.
 
 ## Phase C: other tasks (built 2026-12-07, each tested through the real terminal)
 - Image reading: built (`view_image`). Image generation: built (`generate_image`, default google/gemini-2.5-flash-image, ~$0.039 measured vs $0.040 estimated, reference images, aspect ratio, estimate + y/N first).

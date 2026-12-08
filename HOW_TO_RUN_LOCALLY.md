@@ -37,8 +37,8 @@ Or keep it in a file outside the repo, one line `OPENROUTER_API_KEY=sk-or-...`. 
 
 ## 4. The two servers
 
-Both servers live in `servers/` and run from the same virtual environment you created in step 2 (their only
-dependencies, `mcp` and `httpx`, are already client dependencies). Nothing more to install.
+Both servers live in `servers/` and run from the same virtual environment you created in step 2 (their
+dependencies, listed in `servers/requirements.txt`, are already client dependencies). Nothing more to install.
 
 ## 5. Register the servers
 
@@ -79,7 +79,7 @@ alias ocode="/ABSOLUTE/PATH/TO/ocode-repo/.venv/bin/ocode"
 mkdir -p ~/ocode-test && cd ~/ocode-test && ocode
 ```
 
-You should see the model, `MCP tools: 19` or so (the video server plus the code server plus the resource reader),
+You should see the model, `MCP tools: 29` or so (19 media tools, 8 code tools, plus the built-in resource reader and memory tool),
 and a status bar with your key balance. If `MCP tools: 0` or a server shows `failed`, see Troubleshooting.
 
 ### Free checks (no money spent)
@@ -94,7 +94,9 @@ and a status bar with your key balance. If `MCP tools: 0` or a server shows `fai
 ```
 
 ### Cheap checks (fractions of a cent)
-- Ask "which function in this folder decides X?" after putting some code there: uses the read-only code tools. Then "fix it": you get a diff and a y/N before any file changes.
+- Coding: in a folder with some code, ask "which function decides X?" (read-only tools). Then "fix it and run the
+  tests": you get a diff and a y/N before any file changes, and `pytest` runs without asking. Tests need to be
+  runnable from the `PATH` ocode was started with (activate the project's virtualenv first).
 - Ask it to search the web for something current: about $0.007, shown as `search cost`.
 - Run a story or podcast prompt, for example `/prompt podcast_script topic=why the sky is blue minutes=2`, then
   ask it to save the approved script and turn it into audio (an estimate is shown first; Kokoro is about $0.0008 per minute).
@@ -122,14 +124,14 @@ job, and `/jobs recover` should download it.
 ## Scheduled (unattended) runs
 
 `ocode --run "prompt" [--budget 0.25] [--project DIR]` runs one prompt and exits. Nobody can answer a question, so every
-approval is refused: paid tools, edits and commands that are not on the safe list do not run; reading, searching and
-web search do. The session is saved like any other (see `/sessions`). Example crontab line (weekdays 08:00):
+approval is refused: paid tools, edits, `save_note` and other write tools, and commands that are not on the safe list do
+not run; reading, searching, web search, captions and safe-list commands do. The session is saved like any other (see `/sessions`). Example crontab line (weekdays 08:00):
 
 ```
-0 8 * * 1-5  cd ~/my-project && ~/ocode/.venv/bin/ocode --run "Search the web for today's news on X and save a summary with save_note" --budget 0.10 >> .ocode/cron.log 2>&1
+0 8 * * 1-5  cd ~/my-project && ~/ocode/.venv/bin/ocode --run "Search the web for today's news on X and summarise it" --budget 0.10 >> .ocode/cron.log 2>&1
 ```
 
-Cron has a minimal PATH, so use full paths and make sure the key file is readable (`secrets_file` in the config).
+The answer lands in `.ocode/cron.log`. Cron has a minimal PATH, so use full paths and make sure the key file is readable (`secrets_file` in the config).
 
 Per-project output settings (folder and format) are stored in `<project>/.ocode/output.json`; use `/output`.
 

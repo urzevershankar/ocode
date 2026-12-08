@@ -1,11 +1,11 @@
 # ocode design
 
-Status: video creation, web search, video download, story and podcast creation are built (Phase A). Code tools can read
-and edit with approval (Phase B1, B2); running commands is next (B3). See [PHASES.md](PHASES.md) for what is next and [README.md](README.md) for the overview.
+Status: Phases A (content and web), B (coding: read, edit, run) and C (documents, captions, thumbnails, images,
+summaries, unattended runs) are built. See [PHASES.md](PHASES.md) for details and [README.md](README.md) for the overview.
 
 ## Goal
-A terminal agent where one OpenRouter key buys any model, every paid action is visible and approved before it
-happens, and the folder you launch from is the project.
+A terminal agent for coding and media work where one OpenRouter key buys any model, paid actions and file changes are
+visible and approved before they happen (cent-level calls run automatically and are counted), and the folder you launch from is the project.
 
 ## Architecture
 
@@ -20,8 +20,8 @@ cd ~/any-folder && ocode
         │                       │
  OpenRouter (openrouter.py)   MCP manager (mcp_manager.py): stdio servers on one background event loop
    chat, catalog, key info        │
-                                  ├─► openrouter-video  video, search, download, podcast, notes   (servers/media_server.py)
-                                  └─► code              read_file, list_files, grep              (servers/code_server.py)
+                                  ├─► openrouter-video  video, image, captions, search, download, podcast, notes   (servers/media_server.py)
+                                  └─► code              read, search, edit, run_command, images, PDF/docx         (servers/code_server.py)
 ```
 
 Every server is started with `OCODE_PROJECT_DIR=<launch folder>`, so servers write into the right place without
@@ -33,24 +33,29 @@ knowing about the client.
 |---|---|
 | `cli.py` | UI, slash commands, agent loop, tool dispatch, wizards (`/task`, `/output`), Ctrl-C handling |
 | `mcp_manager.py` | start servers, list tools/resources/prompts, call tools; sync facade over async MCP sessions |
-| `gate.py` | permission tiers, video cost estimate, session budget |
+| `gate.py` | permission tiers, safe command list, video cost estimate, session budget |
 | `openrouter.py` | model catalog and category lists, key balance, streaming chat with cost |
 | `tasks.py` | task types, candidate models with price and estimate, "looks like coding" check |
 | `ctx.py` | trim the prompt sent to the model to a token budget |
 | `sessions.py` | save and resume chats as JSONL |
 | `fallback.py` | free-to-free model fallback on rate limits |
 | `config.py` | defaults, config file, key loading |
+| `memory.py` | project memory and the file ledger |
+| `keys.py` | Esc handling, pickers, y/N prompts |
+| `spinner.py` | live status line while a model or tool is working |
 
 ## Permission gate (the core safety idea)
 
 Cost and risk decide whether a tool runs silently. Unknown tools are never auto-run.
 
-| Tier | Examples | Behaviour |
+| Tier | Tools | Behaviour |
 |---|---|---|
-| `auto` | list_video_models, get_video_job, list_video_jobs, estimate_podcast_audio, read_note, read_shots, read_file, list_files, grep, get_output_settings | runs without asking |
-| `small` | web_search | runs if the session still has at least $0.02; actual cost parsed from the result and added to the budget |
-| `paid` | generate_video, podcast_audio | shows an estimate (for audio, from a free `estimate_` tool on the server), refuses if it exceeds the remaining budget, asks y/N |
-| `write` | everything else (save_note, merge_videos, download_video, set_output_settings) | asks y/N, or auto-approve with `/allow writes` |
+| `auto` | list_video_models, get_video_job, list_video_jobs, estimate_podcast_audio, estimate_image, read_note, read_shots, get_output_settings, read_file, list_files, grep, view_image, read_document | runs without asking |
+| `small` | web_search, make_captions | runs if the session still has at least $0.02; actual cost parsed from the result and added to the budget |
+| `paid` | generate_video, podcast_audio, generate_image | shows an estimate (audio and images use a free `estimate_` tool), refuses if it exceeds the remaining budget, asks y/N |
+| `edit` | edit_file, write_file | shows the diff, asks y/N every time |
+| `run` | run_command | runs at once if the command is on the safe list, otherwise shows it and asks y/N |
+| `write` | everything else (save_note, merge_videos, make_thumbnail, download_video, set_output_settings, ...) | asks y/N, or auto-approve with `/allow writes` |
 
 `tool_tiers` in config overrides any tool's tier. The session budget defaults to $5. The status bar shows the
 tightest of the key limit and any workspace budgets from OpenRouter, because video charges post late and the
@@ -68,14 +73,22 @@ client adds this session's spend on top of what OpenRouter has posted.
   (a keyword check, no LLM call). Enter keeps the current model. A false positive costs one keypress.
 - Tools are independent of the model. Any model with tool calling can use any tool.
 
+## Agent loop and coding flow
+
+The same loop serves every task; coding differs only in which tools the model picks. The system prompt tells it to
+explore (`list_files`, `grep`, `read_file`) before answering, make the smallest edit, and check it with `run_command`.
+A refused or denied call is returned to the model as text, so it can correct itself or ask you. One user message gets at
+most 8 model steps (`MAX_STEPS`); the loop then ends without a notice, and "continue" resumes.
+
 ## Context trimming
 
 The saved chat is never changed. Before each model call, if history plus the fixed system prompt and tool list
 exceeds `context_tokens` (default 24000, estimated as characters / 4):
 1. shorten old tool results to 300 characters;
-2. if still over, replace the oldest whole turns with one digest message (user requests, tool names and the first
-   line of each result, so file paths and job ids survive), keeping the last two turns intact.
-Cuts happen only at user-message boundaries so a tool call is never separated from its result. No LLM call is made.
+2. if still over, replace the oldest whole turns with one message, keeping the last two turns intact. By default the
+   current chat model writes it as a short summary (cached, cost counted). With `llm_summaries: false`, or if that call
+   fails, a free mechanical digest is used (user requests, tool names and the first line of each result).
+Cuts happen only at user-message boundaries so a tool call is never separated from its result.
 
 ## Video and media server (`servers/media_server.py`)
 
@@ -95,38 +108,53 @@ Key behaviours:
 - **Podcast audio.** Parses `NAME: text` lines, drops headings, stage notes and the Sources list, assigns a voice per
   speaker, calls OpenRouter's `/audio/speech` in parallel (4 at a time), joins the pieces with ffmpeg, and reads the
   real billed cost from `/generation`. Any part not yet visible in billing is estimated and flagged.
+- **Captions and thumbnails.** `make_captions` sends audio to Whisper in 10 minute chunks and writes an .srt;
+  `make_thumbnail` grabs one frame with ffmpeg.
+- **Images.** `generate_image` takes up to 3 reference images and an aspect ratio; `estimate_image` prices it first.
 - **Resources and prompts.** `project://context` (the folder's PROJECT.md; see `examples/PROJECT.example.md`) is loaded into the system prompt; other resources are
   readable through a built-in `read_resource` tool. Prompts: `episode_plan`, `story_outline`, `story_chapter`,
   `podcast_script`.
 
 ## Code server (`servers/code_server.py`)
 
-Read tools (auto-approved): `read_file` (numbered lines), `list_files` (glob), `grep` (regex). Every path is resolved first and must
-stay inside the launch folder, so `../`, absolute paths and symlinks that escape are refused. Secrets (`.env`,
-names containing "secret", `.pem`, `.key`) and `.git` are refused. Binary files and files over 1 MB are skipped.
-`view_image` returns an MCP image block (downscaled to 1024 px JPEG with Pillow). Tool results in the chat API can only be
-text, so the client attaches the image as a user message right after the tool results, only if OpenRouter lists `image` in the
-model's input modalities. Otherwise the tool result tells the model to ask you to switch, and ocode prints vision-capable
-favorites with prices. After the turn the image is replaced by a text note, so saved history and context stay small.
+**Read tools** (auto-approved): `read_file` (numbered lines), `list_files` (glob), `grep` (regex), `read_document`
+(.pdf and .docx, no OCR) and `view_image`. Every path is resolved first and must stay inside the launch folder, so `../`,
+absolute paths and symlinks that escape are refused. Secrets (`.env`, names containing "secret", `.pem`, `.key`) and
+`.git` are refused. `read_file` and `grep` skip binary files and files over 1 MB.
 
-Edit tools: `edit_file` (exact unique text replacement) and `write_file` (create or replace). Both take `dry_run`: the
+`view_image` returns an MCP image block (downscaled to 1024 px JPEG with Pillow). Tool results in the chat API can only be
+text, so the client attaches the image as a user message right after the tool results, only if OpenRouter lists `image` in
+the model's input modalities. Otherwise the tool result tells the model to ask you to switch, and ocode prints
+vision-capable favorites with prices. After the turn the image is replaced by a text note, so saved history stays small.
+
+**Edit tools:** `edit_file` (exact unique text replacement) and `write_file` (create or replace). Both take `dry_run`: the
 client first asks for the diff, shows it, and asks y/N (Esc = no); only then does it call the tool again to write.
 They always ask, even with `/allow writes`, and additionally refuse `.ocode`, folders, binaries and content over 1 MB.
-Writes are atomic (temp file, then rename). A command runner (tests, linters) is planned with an allowlist.
+Writes are atomic (temp file, then rename).
+
+**Command runner:** `run_command` runs one command with no shell, so pipes, `&&`, redirects, wildcards and `$VARS` are
+refused, as are `sudo`, `su` and `doas`. It starts in the project folder, has a 120 s default timeout (max 600), caps
+output at 20,000 characters, and removes environment variables whose names look like keys, tokens or passwords. The
+client decides whether to ask (`command_verdict` in `gate.py`): a safe-list command runs at once only if it uses no flag
+that writes files or reads arbitrary ones (shortened spellings included) and no argument resolves outside the project
+(symlinks and `..` followed) or names a secret or `.git`.
+
+What this does not protect against: the check reads arguments, it is not a sandbox. Test runners and linters execute or
+load project code, which can read anything you can, including a key file on disk. `git log -p` and `git show` print
+whatever was committed, including a committed `.env`.
 
 ## Context across chats
 
 A new chat starts empty unless you use `--resume`, so two small stores carry what matters between chats. Both live in
 `<launch folder>/.ocode/`, are git-ignored, and are rebuilt into the system prompt before every model call.
 - **File ledger** (`artifacts.jsonl`, automatic, no LLM). After a write or paid tool runs, any existing file named in its
-  result (videos, audio, subtitles, notes) is recorded. The 15 newest that still exist are listed in the prompt, so the
+  result (videos, audio, thumbnails, images, notes) is recorded; code edits and `.srt` captions are not. The 15 newest that still exist are listed in the prompt, so the
   model can answer "what have we made?" and reuse paths instead of regenerating. `/files` shows it.
 - **Project memory** (`memory.md`, approved by you). One-line facts and decisions. The model proposes a save with the
   built-in `ocode__remember` tool, and ocode shows the exact line and asks y/N every time, even with `/allow writes`.
   `/remember <text>` saves without a prompt; `/memory` and `/forget <n>` manage it. Limits: 300 characters per fact,
   2,000 in total, no duplicates, and anything that looks like a key or password is refused because memory is sent to the
   model on every turn. Saved text is only ever what you approved, which also limits prompt injection from web pages.
-Not done: a model-written rolling summary to replace the mechanical digest in long chats.
 
 ## Files the client writes (all under `<launch folder>/.ocode/`, git-ignored)
 
@@ -136,20 +164,26 @@ User-level: `~/.ocode/mcp.json`.
 
 ## Key handling
 
-The OpenRouter key comes from `OPENROUTER_API_KEY` or a secrets file outside the repo (`~/.ocode/secrets`, or the file named by `secrets_file`). Each server reads it itself; the client does not pass it to them. It is never printed, never
+The OpenRouter key comes from `OPENROUTER_API_KEY` or a secrets file outside the repo (`~/.ocode/secrets`, or the file named by `secrets_file`). Each server reads it itself; servers also inherit the client's environment, including the key if it is set there. It is never printed, never
 written to config, and is scrubbed from saved sessions. Only the normal key is used, never an admin key.
 
 ## Decisions and why
 
 - **Own client rather than adapting an existing one:** to control cost gating, the model picker and the job journal.
 - **Python, prompt_toolkit, rich:** installed already, and lighter than a full-screen TUI framework.
-- **Rule-based, not LLM-based, routing and trimming:** an LLM doing it would add cost and latency to save cost.
+- **Rule-based model routing:** an LLM choosing the model would add cost and latency to save cost.
+- **LLM summaries for trimming, with a free fallback:** the summary costs a fraction of a cent and keeps more of what
+  matters than the mechanical digest.
 - **A small custom code server instead of the stock filesystem server:** the stock one needs Node and has no hook for
-  diff-then-approve. Exact-match edits (planned) keep weaker models from corrupting files.
+  diff-then-approve. Exact-match edits keep weaker models from corrupting files.
 - **Servers are plain stdio MCP servers in the repo:** other MCP clients can use them too, and the client has no special knowledge of them.
 
 ## Known limits
 
+- No sandbox: auto-run test runners execute project code (see Code server).
+- A folder's `.ocode/mcp.json` is started without asking, and its `config.json` `tool_tiers` can loosen permissions
+  (ignored by `--run`, but its `mcp.json` is not).
+- 8 model steps per message, with no notice when the limit is hit.
 - OpenRouter video charges can post late, so "key $X left" may read high; spend from earlier or crashed sessions is
   not in the session total.
 - stdio MCP servers only. No automated test suite; behaviour was checked by hand and with scripted terminal sessions.

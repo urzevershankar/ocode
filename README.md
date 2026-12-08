@@ -1,15 +1,42 @@
 # ocode
 
-A terminal MCP client built around [OpenRouter](https://openrouter.ai): one API key,
-any model, and every paid action gated by cost. Started for AI video creation; it now also does web search,
-video download, story and podcast creation, captions, thumbnails, image generation, PDF reading, and code reading,
-editing and testing (each edit shown as a diff, each unusual command asked first).
+A terminal MCP client built around [OpenRouter](https://openrouter.ai): one API key, any model, and every paid action
+gated by cost. It does two kinds of work from the same prompt:
+
+- **Coding:** read and search a codebase, edit files (each change shown as a diff first), run tests and commands.
+- **Media and research:** video, images, captions, thumbnails, podcast audio, stories, web search, downloads, PDFs.
 
 Run `ocode` in any folder. That folder is the project: videos, notes, history and settings all live there.
 
 ```
 mkdir ~/my-project && cd ~/my-project && ocode
 ```
+
+## Coding
+
+```
+cd ~/my-code && ocode
+> the tests in test_cart.py fail, find the cause and fix it
+```
+
+The model explores with `list_files`, `grep` and `read_file`, proposes an edit that you approve as a diff, then runs the
+tests to check it. When a message looks like coding, ocode offers a model picker with prices (Enter keeps the current
+model).
+
+| Step | Tools | Asks you? |
+|---|---|---|
+| Explore | `read_file`, `list_files`, `grep` | no |
+| Change | `edit_file`, `write_file` | always, with the diff (even with `/allow writes`) |
+| Check | `run_command` | no for the safe list (`git status/diff/log/show/blame`, `pytest`, `ruff check`, `flake8`, `mypy`, `npm test`, `go test`, `cargo test`, `ls`, `pwd`, `wc`); yes for anything else |
+
+Know before using it on code:
+
+- A safe-list command still asks if it names a path outside the project, a secret file or `.git`, or uses a flag that
+  writes files or reads arbitrary ones.
+- **The safe list is not a sandbox.** Test runners and linters execute or load the project's own code, and git history
+  can contain secrets that were committed. Do not run ocode on code you do not trust.
+- One message allows at most 8 model steps. On a longer task ocode stops there; send "continue".
+- The cheap default model is weak at multi-file changes; pick a stronger one with `/task`.
 
 ## What you can do
 
@@ -24,13 +51,12 @@ mkdir ~/my-project && cd ~/my-project && ocode
 | Download a video (and subtitles) from a URL | ask with the URL; shows the URL and asks y/N |
 | Write a story or a podcast script | `/prompt story_outline ...`, `/prompt podcast_script ...` |
 | Turn a podcast script into an mp3 | ask; estimate first, one voice per speaker |
-| Read and search code in the folder | ask a code question (read tools, auto-approved) |
 | Show the model a picture (character reference, first frame) | `view_image` on a file in the folder: png, jpg, webp or gif, shrunk to 1024 px first. Needs a model that accepts images (the default qwen3.7-flash and Gemini Flash Lite do; ocode says so and suggests one if not). Chats never store the image itself |
-| Fix or write code in the folder | ask for the change; each edit is shown as a diff and needs y/N (Esc = no). Nothing outside the folder, no `.git`, secrets or `.ocode`. Test runners and read-only git commands run without asking; any other command shows itself and asks y/N (`run_command`: one plain command, no pipes or `&&`, runs in the folder, 2 min default timeout, API keys hidden from it) |
 | Read a PDF or Word file | `read_document` on a .pdf or .docx in the folder (read-only, auto-approved). Scanned PDFs without a text layer return nothing (no OCR). Ask for a summary and have it saved as a note |
 | Make subtitles for a video | `make_captions`: writes an .srt next to the video using Whisper on OpenRouter, about $0.03 per hour of audio, up to 40 minutes per call, cost reported. Cannot burn them into the picture (no subtitles filter in ffmpeg) |
 | Grab a thumbnail | `make_thumbnail`: one frame as jpg/png, middle of the video unless you say a time. Free; asks y/N because it writes a file |
 | Generate an image (for example a first frame) | `generate_image`: about 4 cents with the default Gemini image model, estimate and y/N first, optional reference images (up to 3) and aspect ratio such as 9:16 |
+| Fix, write and test code | see [Coding](#coding) |
 | Run a prompt on a schedule | `ocode --run "prompt" --budget 0.25` runs once and exits with every approval refused; put it in cron or launchd (see HOW_TO_RUN_LOCALLY.md) |
 | Choose where videos are saved and the format | `/output` (default: this folder, mp4) |
 | Keep context between chats | `/memory`, `/remember`, `/forget` (decisions you approve) and `/files` (what tools created); both are shown to the model in every new chat |
@@ -71,9 +97,8 @@ Compared with general-purpose MCP clients, ocode is deliberately narrower and mo
 
 What ocode does **not** have (so you can choose the right tool):
 
-- Code changes and commands need your approval: every edit shows a diff first; only a short list of read-only
-  commands (git status/diff/log, test runners, linters) run without asking. There is no sandbox beyond the project
-  folder, so a command you approve runs with your user's rights.
+- No sandbox. Edit tools are confined to the project folder, but commands (both auto-run and approved) run with your
+  user's rights. See [Coding](#coding).
 - No OCR for scanned PDFs, no burned-in captions, no built-in scheduler (use cron/launchd with `--run`).
 - No subagents, plan mode, hooks or skills.
 - stdio MCP servers only: no HTTP/SSE remote servers and no OAuth sign-in.
@@ -87,7 +112,10 @@ What ocode does **not** have (so you can choose the right tool):
 - Paid tools always show an estimate first. Real video generation, podcast audio and web search report the actual
   cost afterwards and add it to the session total.
 - Downloading is only for content you have the right to download; each URL is shown for approval.
-- Code tools are confined to the launch folder and refuse secrets, key files and `.git`.
+- File tools (read, search, edit) are confined to the launch folder and refuse secrets, key files and `.git`.
+  `run_command` is not confined this way.
+- A folder's own `.ocode/mcp.json` starts its servers without asking, and `.ocode/config.json` can loosen tool
+  permissions. Check both before running ocode in a folder someone else gave you.
 
 ## Layout
 
